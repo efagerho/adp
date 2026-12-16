@@ -2,7 +2,7 @@
 
 The [handshake theory](adp.spthy) checks the [four flights](../src/specification.md#3-handshake-sequence). The [transport theory](transport.spthy) adds [DATA](data.inc) to the [same handshake rules](handshake.inc). B enables traffic when it validates `AUTH`. A enables traffic when it verifies `ACK`.
 
-The [probe theory](probes.spthy) checks [keep-alives](../src/specification.md#keep-alive) alongside the same `DATA` rules. It starts with a matching session and a fresh secret master. The network can delay or suppress A’s acceptance, and the adversary can learn any session’s master through an explicit disclosure event. Probe results are conditional on this session model.
+The [probe theory](probes.spthy) checks [keep-alives](../src/specification.md#8-keep-alive) alongside the same `DATA` rules. It starts with a matching session and a fresh secret master. The network can delay or suppress A’s acceptance, and the adversary can learn any session’s master through an explicit disclosure event. Probe results are conditional on this session model.
 
 ## Reproduce the proofs
 
@@ -65,5 +65,5 @@ The adversary can choose known application messages. Fresh secret payloads test 
 
 - A fresh secret encrypted to a public key models encapsulation. The matching private key recovers it. Separate symbolic functions model KMAC labels, hashes and truncation without collisions. Ideal authenticated encryption binds the public nonce and associated data to the plaintext.
 - All cookie epochs remain usable and sessions persist. Probes use fresh tokens and consume one outstanding token on confirmation. The model omits clocks, retry scheduling, expiry and retirement. It makes no delivery or timeout guarantee.
-- Source addresses are adversary-controlled public values. Physical return routability requires the off-path assumption in the [specification](../src/specification.md#7-security-properties-satisfied). B retains no challenge state. The model exposes `SID` upon validation of `AUTH`.
+- Source addresses are adversary-controlled public values. Physical return routability requires the off-path assumption in the [specification](../src/specification.md#9-security-properties-satisfied). B retains no challenge state. The model exposes `SID` upon validation of `AUTH`.
 - These symbolic proofs exclude endpoint memory disclosure, packet parsing, concrete collision probabilities, computational post-quantum security and correctness of the Rust implementation.
