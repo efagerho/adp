@@ -1,6 +1,6 @@
 use crate::{
     crypto::{Identity, PublicKey, random},
-    handshake::{Initiator, Pending},
+    handshake::{COOKIE_EPOCH, Initiator, Pending},
     session::{Incoming, Session, Timer},
     wire::{AppId, Packet, SessionId},
 };
@@ -17,7 +17,6 @@ use tokio::{
 };
 
 const SETUP: Duration = Duration::from_secs(30);
-const ACK_WAIT: Duration = Duration::from_secs(10);
 const INITIAL_RETRY: Duration = Duration::from_secs(1);
 
 /// One established session. A background task answers probes even when the
@@ -121,6 +120,8 @@ async fn negotiate(
     let mut wait = INITIAL_RETRY;
     loop {
         let nonce = random();
+        // The cookie can be as old as the time elapsed since this INIT.
+        let auth_deadline = Instant::now() + COOKIE_EPOCH;
         socket.send(&initiator.init(&nonce)).await?;
         let expires = Instant::now() + wait;
         while Instant::now() < expires {
@@ -139,10 +140,13 @@ async fn negotiate(
             if echoed != &nonce {
                 continue;
             }
-            let ack_deadline = Instant::now() + ACK_WAIT;
+            if Instant::now() >= auth_deadline {
+                break;
+            }
             let pending = initiator.answer(&nonce, cookie, ct);
             let challenge = challenge.to_vec();
-            if let Some(observed) = confirm(socket, &pending, &challenge, ack_deadline, buf).await?
+            if let Some(observed) =
+                confirm(socket, &pending, &challenge, auth_deadline, buf).await?
             {
                 return Ok((
                     pending.finish(initiator.server.id, remote, Instant::now()),

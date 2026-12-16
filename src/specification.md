@@ -23,7 +23,7 @@ The ADP version 1 (`0x01`) handshake uses a fixed suite and carries no certifica
 
 Peers MUST use this AEAD for `Cookie`, [`DATA`](#data), [`PING`](#ping), and [`PONG`](#pong). [RFC 8439 §2.8](https://www.rfc-editor.org/rfc/rfc8439.html#section-2.8)
 
-Every `N` seconds (e.g., `N = 5`), B starts a new epoch with `K_curr ← {0,1}²⁵⁶`. B seals cookies under `K_curr`, retains the preceding key as `K_prev`, and erases older keys.
+Every five seconds, B starts a new epoch with `K_curr ← {0,1}²⁵⁶`. B seals cookies under `K_curr`, retains the preceding key as `K_prev`, and erases older keys. Each cookie remains valid for the rest of its epoch and the entire next epoch.
 
 ## 3. Handshake Sequence
 
@@ -109,7 +109,7 @@ B opens `Cookie` under `K_curr` or `K_prev` with `AAD := App_ID || canon_addr(sr
 **Retries.** A sets a finite deadline for setup, including restarts. On expiry, A discards pending state and stops.
 
 - **Awaiting `CHALLENGE`.** If `INIT` times out, A retires `Nonce_A`. Each retry uses a fresh `INIT`, a new nonce, and twice the preceding timeout. With no RTT estimate, the initial timeout is one second. [RFC 8085 §3.1.1](https://www.rfc-editor.org/rfc/rfc8085.html#section-3.1.1)
-- **Awaiting [`ACK`](#ack).** A starts a one-second timer when it sends `AUTH`. On each timeout, A retransmits `AUTH` byte for byte and doubles the timeout. An identical `CHALLENGE` from the matched endpoint triggers an immediate retransmission without resetting the timer. A silently discards conflicting challenges. Without a verified `ACK` within ten seconds of the first matching `CHALLENGE`, A abandons the attempt and may restart with a fresh `INIT`.
+- **Awaiting [`ACK`](#ack).** A may send `AUTH` only during the five seconds after sending `INIT`, the [minimum cookie lifetime](#2-cryptographic-suite-and-global-state). Within this window, A repeats `AUTH` byte for byte one and three seconds after the first `AUTH`. An identical `CHALLENGE` from the matched endpoint triggers an immediate retry without changing the schedule. A silently discards conflicting challenges. If the window closes without a verified `ACK`, A restarts with a fresh `INIT` and `Nonce_A`, subject to the setup deadline.
 - **Duplicate `AUTH`.** B answers a valid duplicate for an accepted `SID` with `ACK`. For a retired `SID`, B silently discards duplicates for the rest of the [cookie’s validity](#return-routability).
 
 <div id="ack"></div>
@@ -158,15 +158,17 @@ The receiver delivers only `DATA` plaintext to the application, including empty 
 
 ## 8. Keep-alive
 
-Both peers send a `PING` every 30 seconds on each current `SID`, with a fresh `Token ← {0,1}¹²⁸`. The receiver echoes the token in `PONG`. Silently discard replies that fail to match the outstanding token and `SID`. Retry an unanswered probe once at 15 seconds with the same token. At 30 seconds from the original `PING`, retire the session if still unanswered.
+Both peers start a probe round every 30 seconds on each active `SID`. Each round begins with a `PING` carrying a fresh `Token ← {0,1}¹²⁸`. The receiver echoes the token in `PONG`. If no matching reply arrives within 15 seconds, the sender retries once with the same token and a fresh nonce.
 
-**Lost handshake ACK.** B sends its first `PING` immediately after its first `ACK`. A answers only after verifying `ACK`, so a matching `PONG` confirms receipt. If every `ACK` is lost, B’s first probe times out.
+A round fails if no `PONG` matches the outstanding token and `SID` within 30 seconds of the first `PING`. Silently discard late or unmatched replies. Each peer retires the session after two consecutive failed rounds. A successful round resets the failure count.
+
+**Handshake confirmation.** B sends its first `PING` immediately after its first `ACK`. A answers only after verifying `ACK`, so a matching `PONG` confirms receipt. B retires the session if this first round fails. A starts its first regular round 30 seconds after verifying `ACK`.
 
 ## 9. Security Properties Satisfied
 
 - **Authentication and confidentiality.** The handshake MACs confirm both ML-KEM contributions. Passive confidentiality relies on ML-KEM-768, KMAC256, and the traffic cipher. NIST Category 3 describes the KEM parameter set. [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final)
 - **Compromise of one static key.** Either static key reveals one KEM secret from a recorded handshake. If cookie keys and session state remain secret, deriving `master` or impersonating the other peer still requires the other KEM contribution.
-- <a id="return-routability"></a>**Return routability.** If the sealing key remains secret, a valid `Cookie` confirms that B observed the same source IP address and UDP port on `INIT` and `AUTH`. Inferring return routability assumes an off-path adversary cannot observe the `CHALLENGE` sent to that endpoint. The cookie expires at the second epoch boundary after issuance, within `2N` seconds (10 s for `N = 5`).
+- <a id="return-routability"></a>**Return routability.** If the sealing key remains secret, a valid `Cookie` confirms that B observed the same source IP address and UDP port on `INIT` and `AUTH`. Inferring return routability assumes an off-path adversary cannot observe the `CHALLENGE` sent to that endpoint. The cookie expires at the second epoch boundary after issuance, between five and ten seconds later.
 - **Amplification.** Before verifying the cookie, B retains no per-peer state and performs one ML-KEM-768 encapsulation per `CHALLENGE`. The 1,210-byte `CHALLENGE` is smaller than the 1,232-byte `INIT`.
 - **Session binding.** The key schedule binds both identities, `App_ID`, `Nonce_A`, both ciphertexts, and the cookie. Separate labels distinguish directions and MAC roles. The fixed version and suite prevent negotiation downgrades.
 - **Session isolation.** Fresh handshake secrets separate traffic across sessions. The four handshake packets omit `SID`. Post-handshake `DATA`, `PING`, and `PONG` carry it.

@@ -90,7 +90,7 @@ impl Server {
                     let initial_ping = match self.sessions.entry(session.id()) {
                         Entry::Occupied(_) => None,
                         Entry::Vacant(_) if full => continue,
-                        Entry::Vacant(slot) => Some(slot.insert(session).start_probe(now)),
+                        Entry::Vacant(slot) => Some(slot.insert(session).start_ack_probe(now)),
                     };
                     let _ = self.socket.send_to(&ack, from).await;
                     if let Some(ping) = initial_ping {

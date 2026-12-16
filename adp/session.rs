@@ -8,8 +8,7 @@ use tokio::time::Instant;
 const PERIOD: Duration = Duration::from_secs(30);
 const RETRY: Duration = Duration::from_secs(15);
 
-/// One authenticated peer on one verified UDP endpoint. Both roles use the same
-/// data and keep-alive state machine; only their directional keys differ.
+/// One authenticated peer on one verified UDP endpoint.
 pub struct Session {
     id: SessionId,
     peer_id: [u8; 32],
@@ -22,8 +21,8 @@ pub struct Session {
 
 struct Probe {
     token: [u8; 16],
-    started: Instant,
-    retried: bool,
+    retry_at: Option<Instant>,
+    retire_on_timeout: bool,
 }
 
 pub(crate) enum Incoming {
@@ -79,16 +78,14 @@ impl Session {
     }
 
     pub(crate) fn expired(&self, now: Instant) -> bool {
-        self.probe
-            .as_ref()
-            .is_some_and(|p| now >= p.started + PERIOD)
+        now >= self.next_ping && self.probe.as_ref().is_some_and(|p| p.retire_on_timeout)
     }
 
     pub(crate) fn deadline(&self) -> Instant {
-        match &self.probe {
-            Some(p) => p.started + if p.retried { PERIOD } else { RETRY },
-            None => self.next_ping,
-        }
+        self.probe
+            .as_ref()
+            .and_then(|p| p.retry_at)
+            .unwrap_or(self.next_ping)
     }
 
     pub(crate) fn receive(
@@ -108,7 +105,8 @@ impl Session {
             DATA => Some(Incoming::Data(plaintext)),
             PING => Some(Incoming::Reply(self.record(PONG, &plaintext))),
             PONG => {
-                if self.probe.as_ref().is_some_and(|p| plaintext == p.token) {
+                if now < self.next_ping && self.probe.as_ref().is_some_and(|p| plaintext == p.token)
+                {
                     self.probe = None;
                 }
                 None
@@ -117,12 +115,16 @@ impl Session {
         }
     }
 
-    pub(crate) fn start_probe(&mut self, now: Instant) -> Vec<u8> {
+    pub(crate) fn start_ack_probe(&mut self, now: Instant) -> Vec<u8> {
+        self.start_probe(now, true)
+    }
+
+    fn start_probe(&mut self, now: Instant, retire_on_timeout: bool) -> Vec<u8> {
         let token = random();
         self.probe = Some(Probe {
             token,
-            started: now,
-            retried: false,
+            retry_at: Some(now + RETRY),
+            retire_on_timeout,
         });
         self.next_ping = now + PERIOD;
         self.record(PING, &token)
@@ -132,14 +134,18 @@ impl Session {
         if self.expired(now) {
             return Timer::Retire;
         }
-        let token = match &mut self.probe {
-            Some(p) if !p.retried && now >= p.started + RETRY => {
-                p.retried = true;
-                p.token
-            }
-            None if now >= self.next_ping => return Timer::Send(self.start_probe(now)),
-            _ => return Timer::Wait,
-        };
-        Timer::Send(self.record(PING, &token))
+        if now >= self.next_ping {
+            // A probe still outstanding at the round boundary means one miss.
+            let missed = self.probe.is_some();
+            return Timer::Send(self.start_probe(now, missed));
+        }
+        if let Some(probe) = &mut self.probe
+            && probe.retry_at.is_some_and(|retry| now >= retry)
+        {
+            probe.retry_at = None;
+            let token = probe.token;
+            return Timer::Send(self.record(PING, &token));
+        }
+        Timer::Wait
     }
 }

@@ -9,6 +9,9 @@ use subtle::ConstantTimeEq;
 use tokio::time::Instant;
 use zeroize::Zeroizing;
 
+/// Keeping the previous key guarantees at least one full epoch of validity.
+pub(crate) const COOKIE_EPOCH: Duration = Duration::from_secs(5);
+
 fn intermediate(
     ss_a: &[u8],
     app: &AppId,
@@ -147,7 +150,7 @@ impl Responder {
     }
 
     pub fn rotate(&mut self, now: Instant) {
-        let epoch = (now - self.origin).as_secs() / 5;
+        let epoch = (now - self.origin).as_secs() / COOKIE_EPOCH.as_secs();
         if epoch != self.epoch {
             let old = std::mem::replace(&mut self.current, Secret::new(random()));
             self.previous = (epoch == self.epoch + 1).then_some(old);

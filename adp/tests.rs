@@ -37,6 +37,7 @@ async fn client_retries_missing_flights() {
         socket.connect(from).await.unwrap();
         let size = socket.recv(&mut buf).await.unwrap(); // First INIT was lost.
         assert_ne!(&buf[32..48], &first[32..48]);
+        let nonce = buf[32..48].to_vec();
         let challenge = responder
             .challenge(Packet::parse(&buf[..size]).unwrap(), from, Instant::now())
             .unwrap();
@@ -44,7 +45,7 @@ async fn client_retries_missing_flights() {
         socket.send(&challenge).await.unwrap();
         let size = socket.recv(&mut buf).await.unwrap();
         let auth = buf[..size].to_vec();
-        let (session, ack) = responder
+        let (abandoned, old_ack) = responder
             .accept(Packet::parse(&auth).unwrap(), from, Instant::now())
             .unwrap();
         // Withhold ACK through the first two timeouts to exercise backoff.
@@ -56,15 +57,64 @@ async fn client_retries_missing_flights() {
         socket.send(&challenge).await.unwrap();
         let size = socket.recv(&mut buf).await.unwrap();
         assert_eq!(&buf[..size], auth);
+
+        // The next packet must be a fresh INIT, not a seven-second AUTH retry.
+        let size = socket.recv(&mut buf).await.unwrap();
+        let init = Packet::parse(&buf[..size]).unwrap();
+        assert!(matches!(init, Packet::Init { .. }));
+        assert_ne!(&buf[32..48], nonce);
+        let challenge = responder.challenge(init, from, Instant::now()).unwrap();
+        socket.send(&challenge).await.unwrap();
+        let size = socket.recv(&mut buf).await.unwrap();
+        let (session, ack) = responder
+            .accept(Packet::parse(&buf[..size]).unwrap(), from, Instant::now())
+            .unwrap();
+        assert_ne!(session.id(), abandoned.id());
+        socket.send(&old_ack).await.unwrap();
         socket.send(&ack).await.unwrap();
         session.id()
     };
-    timeout(Duration::from_secs(8), async {
+    timeout(Duration::from_secs(10), async {
         let (client, id) = tokio::join!(crate::Client::connect(addr, &identity, &pin, APP), peer);
         assert_eq!(client.unwrap().session_id(), id);
     })
     .await
     .unwrap();
+}
+
+#[test]
+fn cookie_issued_just_before_rotation_survives_one_full_epoch() {
+    let client = Identity::from_seed(&[1; 64]);
+    let server = Identity::from_seed(&[2; 64]);
+    let start = Instant::now();
+    let issued = start + Duration::from_millis(4999);
+    let from = "127.0.0.1:1000".parse().unwrap();
+    let pin = PublicKey::from_bytes(&server.public_key().to_bytes()).unwrap();
+    let initiator = Initiator {
+        identity: &client,
+        server: &pin,
+        app: APP,
+    };
+    let mut responder = Responder::new(server, APP, start);
+    let init = initiator.init(&[5; 16]);
+    let challenge = responder
+        .challenge(Packet::parse(&init).unwrap(), from, issued)
+        .unwrap();
+    let Packet::Challenge { nonce, cookie, ct } = Packet::parse(&challenge).unwrap() else {
+        panic!()
+    };
+    let pending = initiator.answer(nonce, cookie, ct);
+    let auth = || Packet::parse(&pending.auth).unwrap();
+    assert!(
+        responder
+            .accept(auth(), from, issued + Duration::from_secs(5))
+            .is_some()
+    );
+    assert!(
+        responder
+            .accept(auth(), from, start + Duration::from_secs(10))
+            .is_none()
+    );
 }
 
 fn receive(
@@ -156,21 +206,18 @@ fn handshake_binds_keys_application_and_endpoint() {
     );
 }
 
-#[test]
-fn records_and_liveness_share_one_session() {
+fn session_pair(now: Instant) -> (Session, Session) {
     let a: SocketAddr = "[::1]:1000".parse().unwrap();
     let b: SocketAddr = "[::1]:2000".parse().unwrap();
-    let now = Instant::now();
-    let later = |s| now + Duration::from_secs(s);
-    let mut client = Session::new(
+    let client = Session::new(
         [2; 16],
         [3; 32],
         b,
         Secret::new([4; 32]),
         Secret::new([5; 32]),
-        later(30),
+        now + Duration::from_secs(30),
     );
-    let mut server = Session::new(
+    let server = Session::new(
         [2; 16],
         [1; 32],
         a,
@@ -178,6 +225,30 @@ fn records_and_liveness_share_one_session() {
         Secret::new([4; 32]),
         now,
     );
+    (client, server)
+}
+
+#[test]
+fn unanswered_ack_probe_retires_after_one_round() {
+    let now = Instant::now();
+    let later = |s| now + Duration::from_secs(s);
+    let (_, mut server) = session_pair(now);
+    server.start_ack_probe(now);
+    assert_eq!(server.deadline(), later(15));
+    assert!(matches!(server.tick(later(15)), Timer::Send(_)));
+    assert_eq!(server.deadline(), later(30));
+    assert!(!server.expired(later(29)));
+    assert!(server.expired(later(30)));
+    assert!(matches!(server.tick(later(30)), Timer::Retire));
+}
+
+#[test]
+fn records_and_liveness_share_one_session() {
+    let now = Instant::now();
+    let later = |s| now + Duration::from_secs(s);
+    let (mut client, mut server) = session_pair(now);
+    let a = server.peer_addr();
+    let b = client.peer_addr();
     let data = client.data(&[0, 255]);
     assert!(receive(&mut server, b, &data, now).is_none());
     for offset in [0, 1, 2, 18, 42, data.len() - 1] {
@@ -186,9 +257,7 @@ fn records_and_liveness_share_one_session() {
         assert!(receive(&mut server, a, &altered, now).is_none());
     }
     assert!(matches!(receive(&mut server, a, &data, now), Some(Incoming::Data(d)) if d == [0,255]));
-    let Timer::Send(ping) = server.tick(now) else {
-        panic!()
-    };
+    let ping = server.start_ack_probe(now);
     assert_eq!(ping.len(), 74);
     let Some(Incoming::Reply(pong)) = receive(&mut client, b, &ping, now) else {
         panic!()
@@ -202,11 +271,55 @@ fn records_and_liveness_share_one_session() {
         panic!()
     };
     receive(&mut server, a, &pong, later(16)); // Either copy answers the same probe.
-    let Timer::Send(_) = server.tick(later(30)) else {
+    let Timer::Send(next) = server.tick(later(30)) else {
+        panic!()
+    };
+    let Some(Incoming::Reply(late)) = receive(&mut client, b, &next, later(30)) else {
         panic!()
     };
     receive(&mut server, a, &retry_pong, later(31)); // Stale token.
     assert!(matches!(server.tick(later(45)), Timer::Send(_)));
-    assert!(matches!(server.tick(later(60)), Timer::Retire));
-    assert!(receive(&mut server, a, &data, later(60)).is_none());
+    // The expired token cannot reset the miss even if the timer runs second.
+    receive(&mut server, a, &late, later(60));
+    assert!(matches!(server.tick(later(60)), Timer::Send(_)));
+    assert!(matches!(
+        receive(&mut server, a, &client.data(&[1]), later(61)),
+        Some(Incoming::Data(_))
+    ));
+    assert!(matches!(server.tick(later(75)), Timer::Send(_)));
+    assert!(!server.expired(later(89)));
+    assert!(receive(&mut server, a, &data, later(90)).is_none());
+    assert!(matches!(server.tick(later(90)), Timer::Retire));
+}
+
+#[test]
+fn only_a_current_pong_resets_consecutive_misses() {
+    let now = Instant::now();
+    let later = |s| now + Duration::from_secs(s);
+    let (mut client, mut server) = session_pair(now);
+    let a = server.peer_addr();
+    let b = client.peer_addr();
+    assert_eq!(client.deadline(), later(30));
+    let Timer::Send(first) = client.tick(later(30)) else {
+        panic!()
+    };
+    let Some(Incoming::Reply(late)) = receive(&mut server, a, &first, later(30)) else {
+        panic!()
+    };
+    assert!(matches!(client.tick(later(45)), Timer::Send(_)));
+    let Timer::Send(second) = client.tick(later(60)) else {
+        panic!()
+    };
+    receive(&mut client, b, &late, later(61));
+    assert_eq!(client.deadline(), later(75));
+    let Some(Incoming::Reply(pong)) = receive(&mut server, a, &second, later(62)) else {
+        panic!()
+    };
+    receive(&mut client, b, &pong, later(63));
+    assert_eq!(client.deadline(), later(90));
+    // The successful second round lets the client miss a full round again.
+    for seconds in [90, 105, 120, 135] {
+        assert!(matches!(client.tick(later(seconds)), Timer::Send(_)));
+    }
+    assert!(matches!(client.tick(later(150)), Timer::Retire));
 }
