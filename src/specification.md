@@ -19,9 +19,7 @@ The ADP version 1 (`0x01`) handshake uses a fixed suite and carries no certifica
 | Key derivation and handshake MACs | KMAC256 ([SP 800-185](https://csrc.nist.gov/pubs/sp/800/185/final), [SP 800-108 Rev. 1, §4.4](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-108r1-upd1.pdf#page=19)) | Fixed 32-byte output with a distinct [customization string](#4-key-derivation) for each purpose. |
 | Authenticated encryption (AEAD) | `AEAD_XChaCha20_Poly1305` ([draft-irtf-cfrg-xchacha-03, §2](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-xchacha-03#section-2)) | 32-byte key, random 24-byte nonce, 16-byte tag |
 
-<a id="cookie"></a>B binds `Cookie`, a 104-byte token, to A’s source IP address and UDP port. Its wire encoding is `Nonce_C (24 B) || Ciphertext_C (64 B) || Tag_C (16 B)`.
-
-Peers MUST use this AEAD for `Cookie`, [`DATA`](#data), [`PING`](#ping), and [`PONG`](#pong). [RFC 8439 §2.8](https://www.rfc-editor.org/rfc/rfc8439.html#section-2.8)
+AEAD encryption is used to encrypt [`Cookie`](#cookie), [`DATA`](#data), [`PING`](#ping), and [`PONG`](#pong). [RFC 8439 §2.8](https://www.rfc-editor.org/rfc/rfc8439.html#section-2.8)
 
 Every five seconds, B starts a new epoch with `K_curr ← {0,1}²⁵⁶`. B seals cookies under `K_curr`, retains the preceding key as `K_prev`, and erases older keys. Each cookie remains valid for the rest of its epoch and the entire next epoch.
 
@@ -88,7 +86,7 @@ B computes `(ss_A, ct_A) ← Encaps(pk_A)` and echoes `Nonce_A` verbatim from `I
 
 **Performance note.** An optimized implementation can perform one ML-KEM-768 encapsulation in under 3 µs.
 
-B samples `Nonce_C ← {0,1}¹⁹²` and seals `id_A || k` in [`Cookie`](#cookie) under `K_curr` with `AAD := App_ID || canon_addr(src_ip, src_port)` using A’s [canonical source address](#canon-addr). B then erases `ss_A` and `k`.
+<a id="cookie"></a>The 104-byte `Cookie` encodes `Nonce_C (24 B) || Ciphertext_C (64 B) || Tag_C (16 B)`. B samples `Nonce_C ← {0,1}¹⁹²` and seals `id_A || k` under `K_curr` with `AAD := App_ID || canon_addr(src_ip, src_port)` using A’s [canonical source address](#canon-addr). B then erases `ss_A` and `k`.
 
 Before decapsulation, A matches the source IP, UDP port, and echoed `Nonce_A` to a pending `INIT`. A silently discards unmatched challenges. On the first match, A computes `ss_A := Decaps(sk_A, ct_A)` and uses that attempt’s `App_ID` and `Nonce_A` to [derive `k`](#4-key-derivation).
 
