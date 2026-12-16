@@ -1,6 +1,6 @@
 # Symbolic verification of ADP v1
 
-The [handshake theory](adp.spthy) checks the [four flights](../src/specification.md#2-handshake-sequence). The [transport theory](transport.spthy) adds [DATA](data.inc) to the [same handshake rules](handshake.inc). B enables traffic when it validates `AUTH`. A enables traffic when it verifies `ACK`.
+The [handshake theory](adp.spthy) checks the [four flights](../src/specification.md#3-handshake-sequence). The [transport theory](transport.spthy) adds [DATA](data.inc) to the [same handshake rules](handshake.inc). B enables traffic when it validates `AUTH`. A enables traffic when it verifies `ACK`.
 
 The [probe theory](probes.spthy) checks [keep-alives](../src/specification.md#keep-alive) alongside the same `DATA` rules. It starts with a matching session and a fresh secret master. The network can delay or suppress A’s acceptance, and the adversary can learn any session’s master through an explicit disclosure event. Probe results are conditional on this session model.
 
