@@ -40,14 +40,19 @@ async fn client_retries_missing_flights() {
         let challenge = responder
             .challenge(Packet::parse(&buf[..size]).unwrap(), from, Instant::now())
             .unwrap();
+        let challenge_sent = Instant::now();
         socket.send(&challenge).await.unwrap();
         let size = socket.recv(&mut buf).await.unwrap();
         let auth = buf[..size].to_vec();
         let (session, ack) = responder
             .accept(Packet::parse(&auth).unwrap(), from, Instant::now())
             .unwrap();
-        let size = socket.recv(&mut buf).await.unwrap(); // First ACK was lost.
-        assert_eq!(&buf[..size], auth);
+        // Withhold ACK through the first two timeouts to exercise backoff.
+        for seconds in [1, 3] {
+            let size = socket.recv(&mut buf).await.unwrap();
+            assert!(challenge_sent.elapsed() >= Duration::from_secs(seconds));
+            assert_eq!(&buf[..size], auth);
+        }
         socket.send(&challenge).await.unwrap();
         let size = socket.recv(&mut buf).await.unwrap();
         assert_eq!(&buf[..size], auth);

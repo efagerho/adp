@@ -32,6 +32,7 @@ impl Keys {
         k: &[u8],
         ss_b: &[u8],
         cookie: &Cookie,
+        app: &AppId,
         a: &[u8; 32],
         b: &[u8; 32],
         ct: &[u8],
@@ -39,7 +40,7 @@ impl Keys {
         let mut input = Zeroizing::new([0u8; 64]);
         input[..32].copy_from_slice(k);
         input[32..].copy_from_slice(ss_b);
-        let master = mac(&*input, b"master", &[cookie, a, b, ct]);
+        let master = mac(&*input, b"master", &[cookie, app, a, b, ct]);
         let expand = |purpose: &[u8]| mac(master.as_ref(), purpose, &[]);
         let mut sid = [0; 16];
         sid.copy_from_slice(&expand(b"sid")[..16]);
@@ -86,7 +87,7 @@ impl Initiator<'_> {
         let k = intermediate(&ss_a, &self.app, a, b, nonce, ct_a);
         let (ct_b, ss_b) = self.server.key.encapsulate();
         let ss_b = Zeroizing::new(ss_b);
-        let keys = Keys::derive(k.as_ref(), &ss_b, cookie, a, b, &ct_b);
+        let keys = Keys::derive(k.as_ref(), &ss_b, cookie, &self.app, a, b, &ct_b);
         let auth = wire::packet(
             AUTH,
             &[cookie, &ct_b, keys.client_mac(cookie, &ct_b).as_ref()],
@@ -206,7 +207,7 @@ impl Responder {
         );
         let (a, k) = plain.split_first_chunk::<32>()?;
         let ss_b = Zeroizing::new(self.identity.key.decapsulate(ct.into()));
-        let keys = Keys::derive(k, &ss_b, cookie, a, &self.identity.public.id, ct);
+        let keys = Keys::derive(k, &ss_b, cookie, &self.app, a, &self.identity.public.id, ct);
         if !bool::from(keys.client_mac(cookie, ct).ct_eq(mac)) {
             return None;
         }
@@ -223,4 +224,24 @@ impl Responder {
         let session = Session::new(keys.sid, *a, addr, keys.b2a, keys.a2b, now);
         Some((session, ack))
     }
+}
+
+#[test]
+fn master_binds_app_id_even_with_the_same_intermediate_key() {
+    let cookie = [3; 104];
+    let ct_b = [6; 1088];
+    let derive =
+        |app: &AppId| Keys::derive(&[1; 32], &[2; 32], &cookie, app, &[4; 32], &[5; 32], &ct_b);
+    let first = derive(b"com.acme.echo/v1");
+    let second = derive(b"com.acme.echo/v2");
+
+    assert_ne!(first.sid, second.sid);
+    assert_ne!(
+        first.client_mac(&cookie, &ct_b),
+        second.client_mac(&cookie, &ct_b)
+    );
+    assert_ne!(
+        first.server_mac(&cookie[..16], &[0; 18]),
+        second.server_mac(&cookie[..16], &[0; 18])
+    );
 }

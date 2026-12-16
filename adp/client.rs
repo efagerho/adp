@@ -18,7 +18,7 @@ use tokio::{
 
 const SETUP: Duration = Duration::from_secs(30);
 const ACK_WAIT: Duration = Duration::from_secs(10);
-const RETRY: Duration = Duration::from_secs(1);
+const INITIAL_RETRY: Duration = Duration::from_secs(1);
 
 /// One established session. A background task answers probes even when the
 /// application is idle. Dropping the handle shuts down the task and socket.
@@ -118,7 +118,7 @@ async fn negotiate(
     remote: SocketAddr,
     buf: &mut [u8],
 ) -> io::Result<(Session, SocketAddr)> {
-    let mut wait = RETRY;
+    let mut wait = INITIAL_RETRY;
     loop {
         let nonce = random();
         socket.send(&initiator.init(&nonce)).await?;
@@ -162,9 +162,10 @@ async fn confirm(
     deadline: Instant,
     buf: &mut [u8],
 ) -> io::Result<Option<SocketAddr>> {
+    let mut wait = INITIAL_RETRY;
     while Instant::now() < deadline {
         socket.send(&pending.auth).await?;
-        let retry = deadline.min(Instant::now() + RETRY);
+        let retry = deadline.min(Instant::now() + wait);
         while Instant::now() < retry {
             let Ok(size) = time::timeout_at(retry, socket.recv(buf)).await else {
                 break;
@@ -185,6 +186,7 @@ async fn confirm(
                 return Ok(Some(crate::wire::decode_address(observed)));
             }
         }
+        wait *= 2;
     }
     Ok(None)
 }

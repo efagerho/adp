@@ -1,0 +1,91 @@
+theory ADP_v1_probes
+begin
+
+builtins: symmetric-encryption
+functions: sid/1, a2b/1, b2a/1
+
+// A matching exchange with a secret master. The network chooses whether
+// and when A receives the acknowledgement. It may learn the session master.
+rule Checked:
+  [ Fr(~m), In(<$src,$dst>) ]
+  --[ Checked(~m) ]->
+  [ !Session('B','A',~m,$src,b2a(~m),a2b(~m)), AwaitAck(~m,$dst), Out(sid(~m)) ]
+
+rule Accepted:
+  [ AwaitAck(m,addr) ]
+  --[ Accepted(m) ]->
+  [ !Session('A','B',m,addr,a2b(m),b2a(m)) ]
+
+rule Reveal:
+  [ !Session('B','A',m,addr,tx,rx) ]
+  --[ Reveal(m) ]->
+  [ Out(m) ]
+
+#include "data.inc"
+
+// Abstract from timer scheduling. An outstanding probe can be confirmed
+// once, and only by an authenticated PONG for its own session and token.
+rule Send_ping:
+  let c = seal(m,'ping',~n,~token,tx)
+  in
+  [ !Session(local,peer,m,addr,tx,rx), Fr(~n), Fr(~token) ]
+  --[ Sent(local,peer,m,'ping',~n,~token,c) ]->
+  [ Out(<'v1','ping',sid(m),~n,c>), Probe(local,m,~token) ]
+
+rule Receive_ping:
+  let c = seal(m,'ping',n,token,rx)
+      reply = seal(m,'pong',~nr,token,tx)
+  in
+  [ !Session(local,peer,m,addr,tx,rx), Fr(~nr),
+    In(<addr,'v1','ping',sid(m),n,c>) ]
+  --[ Received(peer,local,m,'ping',n,token,c,rx),
+      Sent(local,peer,m,'pong',~nr,token,reply) ]->
+  [ Out(<'v1','pong',sid(m),~nr,reply>) ]
+
+rule Receive_pong:
+  let c = seal(m,'pong',n,token,rx)
+  in
+  [ !Session(local,peer,m,addr,tx,rx), Probe(local,m,token),
+    In(<addr,'v1','pong',sid(m),n,c>) ]
+  --[ Received(peer,local,m,'pong',n,token,c,rx) ]->
+  [ ]
+
+// A PONG echoes an input. Its token came from a sent PING or was already
+// available to the adversary when it constructed that PING.
+lemma ping_token_source [sources]:
+  "All s r m n token c k #i. Received(s,r,m,'ping',n,token,c,k)@i ==>
+     (Ex #j. KU(token)@j & j < i)
+     | (Ex #j. Sent(s,r,m,'ping',n,token,c)@j & j < i)"
+
+// Recheck payload secrecy and record origin with both control types active.
+lemma payload_secrecy_with_probes:
+  "All m k p #i #u. PrivateData(m,k,p)@i & K(p)@u ==>
+     (Ex #h. Reveal(m)@h & h < u)"
+
+lemma authenticated_records:
+  "All s r m kind n p c k #i. Received(s,r,m,kind,n,p,c,k)@i ==>
+     (Ex #h. Sent(s,r,m,kind,n,p,c)@h & h < i)
+     | (Ex #h. Reveal(m)@h & h < i)"
+
+lemma probe_possible:
+  exists-trace
+  "Ex m tok c d n nr k kr #j #s #i #r #u.
+     Checked(m)@j & Accepted(m)@i
+     & Sent('B','A',m,'ping',n,tok,c)@s
+     & Received('B','A',m,'ping',n,tok,c,k)@r
+     & Sent('A','B',m,'pong',nr,tok,d)@r
+     & Received('A','B',m,'pong',nr,tok,d,kr)@u
+     & j < s & s < i & i < r & r < u
+     & not (Ex x #h. Reveal(x)@h)"
+
+lemma probe_once:
+  "All peer local m n token c k n2 c2 k2 #i #j.
+     Received(peer,local,m,'pong',n,token,c,k)@i
+     & Received(peer,local,m,'pong',n2,token,c2,k2)@j ==> #i = #j"
+
+lemma pong_confirms_ack:
+  "All m n token c k #i. Received('A','B',m,'pong',n,token,c,k)@i ==>
+     (Ex #h. Accepted(m)@h & h < i)
+     | (Ex #h. Reveal(m)@h & h < i)"
+
+end

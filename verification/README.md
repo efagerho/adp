@@ -1,39 +1,69 @@
-# Symbolic proof of the ADP v1 handshake
+# Symbolic verification of ADP v1
 
-[The Tamarin theory](adp.spthy) models the four flights in the [ADP specification](../src/specification.md#2-handshake-sequence). An active network adversary can create identities, initiate exchanges, and intercept, alter, replay or suppress packets across arbitrarily many concurrent sessions. Static identity keys and individual cookie keys may be disclosed independently at any time.
+The [handshake theory](adp.spthy) checks the [four flights](../src/specification.md#2-handshake-sequence). The [transport theory](transport.spthy) adds [DATA](data.inc) to the [same handshake rules](handshake.inc). B enables traffic when it validates `AUTH`. A enables traffic when it verifies `ACK`.
 
-## Reproduce the proof
+The [probe theory](probes.spthy) checks [keep-alives](../src/specification.md#keep-alive) alongside the same `DATA` rules. It starts with a matching session and a fresh secret master. The network can delay or suppress A’s acceptance, and the adversary can learn any session’s master through an explicit disclosure event. Probe results are conditional on this session model.
 
-From the repository root, run the following command with Tamarin 1.12.0 and Maude 3.5.1.
+## Reproduce the proofs
+
+Run these commands from the repository root with [Tamarin](https://tamarin-prover.com/manual/master/book/002_installation.html) 1.12.0 and Maude 3.5.1.
 
 ```sh
 tamarin-prover --prove --quit-on-warning --stop-on-trace=SEQDFS verification/adp.spthy +RTS -N2 -RTS
+tamarin-prover --prove --quit-on-warning --stop-on-trace=SEQDFS verification/transport.spthy +RTS -N2 -RTS
+tamarin-prover --prove --quit-on-warning --stop-on-trace=SEQDFS verification/probes.spthy +RTS -N2 -RTS
 ```
 
-The final summary should report **10 verified lemmas**, seven universal properties and three execution witnesses. The theory has no assumed trace restrictions or admitted lemmas. Tamarin reconstructs the proofs, including the two auxiliary results marked `reuse`. [Tamarin installation](https://tamarin-prover.com/manual/master/book/002_installation.html) · [Trace properties](https://tamarin-prover.com/manual/master/book/007_property-specification.html)
+Check that every result says `verified`. Expect 19 results for the handshake, eight for transport and eight for probes. Five lemmas run in two theories each. The 30 distinct lemmas comprise 24 universal properties and six [execution witnesses](https://tamarin-prover.com/manual/master/book/007_property-specification.html). Tamarin proves all helper lemmas. The theories impose no trace restrictions.
 
-## Results
+## Handshake
 
-| Lemma | Verified statement |
+An active adversary controls the network across concurrent sessions and can disclose individual static and cookie keys at any time. An honest identity is the hash of a model-generated public key. Its static key can still leak. A pins B’s public key for each attempt.
+
+A **matching exchange** means A sent `AUTH` and B validated it with the same identities, `App_ID` and master. A may still be waiting for `ACK`. For such exchanges, the **disclosure condition** requires B’s static key and either A’s static key or the exact cookie key B used. Disclosing a different epoch’s key does not qualify.
+
+| Lemma | Guarantee |
 |---|---|
-| `responder_agreement` | If B validates `AUTH` for an honest A, A previously sent `AUTH` with the same identities, application and master, unless A’s static key or a B cookie key was disclosed before validation. |
-| `initiator_agreement` | If A accepts an honest B’s `ACK`, B previously validated the exchange with the same identities, application, master and observed client address, unless B’s static key or a B cookie key was disclosed before acceptance. |
-| `initiator_key_confirmation` | Even with cookie-key disclosure, A’s acceptance implies B validated the same identities, master and observed address, provided B’s static key was still secret. This statement leaves B’s application identifier unspecified. |
-| `traffic_secrecy` | For matching honest executions, learning either traffic key requires prior disclosure of B’s static key **and** either A’s static key or the exact cookie key used in the session. |
-| `cookie_binding` | B can use a cookie only for the application and source address for which it previously issued that cookie, unless the particular sealing key was already disclosed. |
-| `retry_same_master` | All validations by B of the same cookie and `ct_B` yield the same master, hence the same `SID` and traffic keys. |
-| `kem_secret_source` | In the ideal KEM model, learning a fresh honest encapsulation secret sent to an honest public key requires disclosure of the recipient’s static private key. |
-| `honest_exchange` | Two distinct honest peers can complete all four flights with matching keys and no disclosures. |
-| `retry_possible` | B can answer a duplicate `AUTH` and A can subsequently accept, with no disclosures. |
-| `dual_static_limit` | There is a completed honest session in which later disclosure of both static private keys suffices to recover both traffic keys while all cookie keys remain secret. |
+| `cookie_binding` | B issued the cookie for the same application and observed source address unless the sealing key leaked before validation. |
+| `kem_secret_source` | Learning a fresh honest encapsulation secret for an honest identity requires prior disclosure of its static key. |
+| `responder_agreement` | B’s validation for an honest A implies a matching earlier `AUTH` unless A’s static key or the exact cookie key leaked before validation. |
+| `initiator_agreement`, `initiator_key_confirmation` | If B’s static key stayed secret until A accepted, B checked A’s exact cookie and `ct_B` and agreed on both identities, application, master and observed client address. This holds even after cookie-key disclosure. |
+| `challenge_transcript` | Given matching `AUTH` fields, B issued the challenge with A’s `Nonce_A`, cookie and `ct_A` unless its sealing key had leaked by validation. |
+| `responder_transcript`, `initiator_transcript` | Starting from either peer’s acceptance, trace the same fields through challenge issuance, `AUTH` and validation in order. The peer’s static key must remain secret until acceptance and the sealing key until validation. |
+| `unique_initiation`, `accepted_once` | Distinct initiator exchanges have distinct masters. A accepts each master at most once. |
+| `retry_same_master` | Revalidating the same cookie and `ct_B` gives B the same master, traffic keys and `SID`. B may validate a retransmitted `AUTH` more than once. |
+| `traffic_secrecy`, `matching_master_auth_secrecy` | Learning either traffic key, `master` or `K_auth` in a matching exchange requires the disclosure condition before the adversary learns the secret. |
+| `initiator_accepted_secrecy`, `responder_checked_secrecy` | Starting from either peer’s acceptance alone, the traffic-key bound holds for an honest peer unless the corresponding agreement exception applied before acceptance. |
 
-Agreement is deliberately non-injective at B. A single transmission by A can justify several validations of a retransmitted packet by B. The event `CheckedAuth` records successful MAC verification. The Rust session table’s handling of that event is outside the theory.
+## Transport
 
-## What the proof models
+The adversary can choose known application messages. Fresh secret payloads test confidentiality. Receivers match the verified source address and check the version, type, `SID`, nonce and sealed body under the receive key.
 
-- **Keys and identities.** Each honest identity is the hash of its static public key. The initiator’s selected responder key is its pin for the attempt. The model also permits selection of adversary keys and accepts arbitrary client keys in `INIT`. Authentication refers to the key identity. Binding a public key to a person or service is an out-of-band assumption.
-- **KEM and key schedule.** A fresh symbolic secret encrypted to the recipient represents each encapsulation. Decapsulation with the matching private key yields that secret. The model preserves the actual arguments and separate labels for `k`, `master`, the directional keys, `SID` and both MACs. Only public constructor operations and the declared decryption equations are available to the adversary. An unmatched ciphertext has no successful decryption equation.
-- **Cookies and retries.** The encrypted cookie authenticates its nonce, application, source address, initiator identity and intermediate key. The public nonce is split so different cookies can share a prefix. A validates the full confirmation MAC. B retains no challenge state. The adversary can replay packets. B may accept any of its previously generated cookie keys, a conservative relaxation of the two-epoch window for the universal properties. Both honest completion and retransmission can occur within one epoch.
-- **Network and scope.** Source addresses are public values under adversary control. Cookie binding proves equality of the observed addresses at issuance and use. Physical return routability requires a separate off-path network assumption. The model exposes `SID` as soon as B validates `AUTH`, allowing for its immediate use in `PING`. It abstracts from packet parsing, clocks, session eviction, application data and endpoint memory disclosure.
+| Lemma | Guarantee |
+|---|---|
+| `matching_session_confidentiality` | Learning a fresh `DATA` payload in a matching exchange requires the disclosure condition. |
+| `matching_session_authenticity` | Each accepted `DATA` record in a matching exchange has an earlier identical send in the correct direction unless the disclosure condition already held. Multiple receipts may correspond to one send. |
+| `cross_session_isolation`, `no_reflection` | A sealed body can be accepted only with its original session, direction, type, nonce and plaintext. The probe theory repeats both checks with all three record types. |
 
-These are symbolic theorems under ideal encryption, collision-free symbolic hashes and domain-separated KMAC operations. A computational post-quantum reduction for ML-KEM/KMAC, concrete collision probabilities and correctness of the Rust implementation require separate analyses.
+## Probes
+
+| Lemma | Guarantee |
+|---|---|
+| `payload_secrecy_with_probes`, `authenticated_records` | Until the session master leaks, fresh application payloads remain secret and every accepted `DATA`, `PING` or `PONG` has an earlier identical send in the correct direction. |
+| `ping_token_source` | The token echoed in a `PONG` came from a matching `PING` sent by the peer or was already known to the adversary. |
+| `probe_once` | Each outstanding probe can be confirmed at most once. |
+| `pong_confirms_ack` | B accepting a `PONG` implies A already accepted `ACK` unless the session master had leaked. |
+
+## Execution witnesses
+
+- `honest_exchange` and `retry_possible` exercise normal completion and duplicate `AUTH` without disclosures.
+- `dual_static_limit` and `cookie_static_limit` recover both traffic keys after an honest exchange. The first discloses both static keys. The second discloses only B’s static key and the session’s cookie key. All disclosures occur after A accepts.
+- `bidirectional_data_and_replay` exercises both directions and repeated delivery of the same `DATA` record within one session.
+- `probe_possible` shows B sending a probe before A verifies `ACK` and receiving the reply afterwards.
+
+## Scope
+
+- A fresh secret encrypted to a public key models encapsulation. The matching private key recovers it. Separate symbolic functions model KMAC labels, hashes and truncation without collisions. Ideal authenticated encryption binds the public nonce and associated data to the plaintext.
+- All cookie epochs remain usable and sessions persist. Probes use fresh tokens and consume one outstanding token on confirmation. The model omits clocks, retry scheduling, expiry and retirement. It makes no delivery or timeout guarantee.
+- Source addresses are adversary-controlled public values. Physical return routability requires the off-path assumption in the [specification](../src/specification.md#7-security-properties-satisfied). B retains no challenge state. The model exposes `SID` upon validation of `AUTH`.
+- These symbolic proofs exclude endpoint memory disclosure, packet parsing, concrete collision probabilities, computational post-quantum security and correctness of the Rust implementation.

@@ -2,15 +2,13 @@
 
 ## 1. Protocol Requirements and Trust Assumptions
 
-ADP provides mutually authenticated UDP datagrams between initiator A and responder B. Each session binds both identities. B verifies return routability of A’s source IP and port before creating per-peer state. The handshake favors simplicity and low cost under load. Handshake payloads fit the 1,232-byte UDP budget at the IPv6 minimum MTU.
-
-**Notation.** `x ← S` samples uniformly from the finite set `S`. Each draw or randomized call `y ← Alg(x)` uses fresh, independent coins. `:=` denotes deterministic assignment, `||` byte-string concatenation, `ε` the empty string, and `X[0..n]` the first `n` bytes of `X`.
+ADP provides mutually authenticated UDP datagrams between initiator A and responder B. Each session binds both identities. Before creating per-peer state, B verifies a cookie bound to A’s source IP address and UDP port. The handshake favors simplicity and low cost under load. Handshake payloads fit the 1,232-byte UDP budget at the IPv6 minimum MTU.
 
 **Setup.** Each peer generates one static ML-KEM-768 key pair `(pk, sk) ← KeyGen()` and sets `id := SHA3-256(pk)` over the 1,184-byte encoding of `pk`. A obtains an authentic `pk_B` out of band.
 
 ## 2. Handshake Sequence
 
-[![A derives the session keys before AUTH. B derives them on receipt, verifies Client_MAC, and sends ACK followed by PING. A answers the probe after verifying ACK.](handshake-sequence.svg)](handshake-sequence.svg)
+[![A derives the session keys before AUTH. B derives them on receipt, verifies Client_MAC, and sends ACK followed by PING. B may send DATA immediately after sending ACK. A discards DATA until it verifies ACK, then may send DATA and answer PING.](handshake-sequence.svg)](handshake-sequence.svg)
 
 The [wire formats](#5-packet-wire-formats-and-byte-layouts) give the encoding and acceptance checks for each flight.
 
@@ -23,10 +21,10 @@ Label(purpose) := ASCII("ADP-") || ASCII(purpose) || 0x01
 k := KMAC256(ss_A, App_ID || id_A || id_B || Nonce_A || ct_A, 256, Label("k"))
 ```
 
-A derives `master`, the session keys, and `SID` before sending `AUTH`. On receipt, B recovers `k` from `Cookie` and `ss_B` from `ct_B`, then derives the same values.
+A derives `master`, the session keys, and `SID` before sending `AUTH`. On receipt, B recovers `k` from `Cookie` and `ss_B` from `ct_B`, then derives the same values. Each peer uses its own configured `App_ID` to derive `master`.
 
 ```text
-master := KMAC256(k || ss_B, Cookie || id_A || id_B || ct_B, 256, Label("master"))
+master := KMAC256(k || ss_B, Cookie || App_ID || id_A || id_B || ct_B, 256, Label("master"))
 
 K_A2B  := KMAC256(master, ε, 256, Label("a2b"))
 K_B2A  := KMAC256(master, ε, 256, Label("b2a"))
@@ -95,7 +93,7 @@ B opens `Cookie` under `K_curr` or `K_prev` with `AAD := App_ID || canon_addr(sr
 **Retries.** A sets a finite deadline for setup, including restarts. On expiry, A discards pending state and stops.
 
 - **Awaiting `CHALLENGE`.** If `INIT` times out, A retires `Nonce_A`. Each retry uses a fresh `INIT`, a new nonce, and twice the preceding timeout. With no RTT estimate, the initial timeout is one second. [RFC 8085 §3.1.1](https://www.rfc-editor.org/rfc/rfc8085.html#section-3.1.1)
-- **Awaiting `ACK`.** A retransmits the original `AUTH` byte for byte, including on an identical `CHALLENGE` from the matched endpoint. A silently discards conflicting challenges for that attempt. Without a verified `ACK` within ten seconds of the first matching `CHALLENGE`, A abandons the handshake and may restart with a fresh `INIT`.
+- **Awaiting `ACK`.** A starts a one-second timer when it sends `AUTH`. On each timeout, A retransmits `AUTH` byte for byte and doubles the timeout. An identical `CHALLENGE` from the matched endpoint triggers an immediate retransmission without resetting the timer. A silently discards conflicting challenges. Without a verified `ACK` within ten seconds of the first matching `CHALLENGE`, A abandons the attempt and may restart with a fresh `INIT`.
 - **Duplicate `AUTH`.** B answers a valid duplicate for an accepted `SID` with `ACK`. For a retired `SID`, B silently discards duplicates for the rest of the cookie’s validity.
 
 [![ACK packet from B to A, 68 bytes. Fields in wire order: Version, Type, Cookie_Prefix, Observed_Addr, Server_MAC.](packet-layouts/ack.svg)](packet-layouts/ack.svg)
@@ -110,7 +108,7 @@ Server_MAC := KMAC256(K_auth, Cookie_Prefix || Observed_Addr || SID, 256, Label(
 
 [![Bidirectional DATA packet, 58 + L bytes. Fields in wire order: Version, Type, SID, Nonce, Ciphertext, Tag.](packet-layouts/data.svg)](packet-layouts/data.svg)
 
-Either peer sends an authenticated, encrypted datagram. `L` is the ciphertext length in bytes.
+B may send `DATA` immediately after sending `ACK`. Until A verifies `ACK`, it silently discards any `DATA` for that `SID`. `L` is the ciphertext length in bytes.
 
 [![Bidirectional PING packet, 74 bytes. Fields in wire order: Version, Type, SID, Nonce, Ciphertext, Tag.](packet-layouts/ping.svg)](packet-layouts/ping.svg)
 
@@ -143,7 +141,8 @@ Both peers send a `PING` every 30 seconds on each current `SID`, with a fresh `T
 
 - **Authentication and confidentiality.** The handshake MACs confirm both ML-KEM contributions. Passive confidentiality relies on ML-KEM-768, KMAC256, and the traffic cipher. NIST Category 3 describes the KEM parameter set. [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final)
 - **Compromise of one static key.** Either static key reveals one KEM secret from a recorded handshake. If cookie keys and session state remain secret, deriving `master` or impersonating the other peer still requires the other KEM contribution.
-- **Return routability and amplification.** The cookie binds A’s IP and port and expires at the second epoch boundary after issuance, within `2N` seconds (10 s for `N = 5`). Before verifying the source endpoint, B retains no per-peer state and performs one ML-KEM-768 encapsulation per `CHALLENGE`. The 1,210-byte `CHALLENGE` is smaller than the 1,232-byte `INIT`.
+- **Return routability.** If the sealing key remains secret, a valid `Cookie` confirms that B observed the same source IP address and UDP port on `INIT` and `AUTH`. Inferring return routability assumes an off-path adversary cannot observe the `CHALLENGE` sent to that endpoint. The cookie expires at the second epoch boundary after issuance, within `2N` seconds (10 s for `N = 5`).
+- **Amplification.** Before verifying the cookie, B retains no per-peer state and performs one ML-KEM-768 encapsulation per `CHALLENGE`. The 1,210-byte `CHALLENGE` is smaller than the 1,232-byte `INIT`.
 - **Session binding.** The key schedule binds both identities, `App_ID`, `Nonce_A`, both ciphertexts, and the cookie. Separate labels distinguish directions and MAC roles. The fixed version and suite prevent negotiation downgrades.
 - **Session isolation.** Fresh handshake secrets separate traffic across sessions. The four handshake packets omit `SID`. Post-handshake `DATA`, `PING`, and `PONG` carry it.
 - **Address reporting.** `Server_MAC` authenticates B’s view of A’s NAT mapping. A can detect an unexpected relay address if it knows its expected mapping.

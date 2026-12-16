@@ -1,0 +1,39 @@
+theory ADP_v1_transport
+begin
+
+#include "handshake.inc"
+#include "data.inc"
+
+lemma matching_session_confidentiality:
+  "All a b app m addr cookie ck k p #s #j #i #u.
+     SentAuth(a,b,app,m)@s & CheckedAuth(a,b,app,m,addr)@j
+     & UsedCookie(b,app,addr,cookie,ck)@j
+     & PrivateData(m,k,p)@i & K(p)@u ==>
+     (Ex #y. StaticLeak(b)@y & y < u)
+     & ((Ex #x. StaticLeak(a)@x & x < u) | (Ex #x. CookieLeak(b,ck)@x & x < u))"
+
+lemma matching_session_authenticity:
+  "All a b app m addr cookie ck s r kind n p c k #t #j #i.
+     SentAuth(a,b,app,m)@t & CheckedAuth(a,b,app,m,addr)@j
+     & UsedCookie(b,app,addr,cookie,ck)@j
+     & Received(s,r,m,kind,n,p,c,k)@i ==>
+     (Ex #h. Sent(s,r,m,kind,n,p,c)@h & h < i)
+     | ((Ex #y. StaticLeak(b)@y & y < i)
+        & ((Ex #x. StaticLeak(a)@x & x < i) | (Ex #x. CookieLeak(b,ck)@x & x < i)))"
+
+// The responder can transmit before the initiator processes ACK.
+// Replaying one unmodified datagram within its session remains possible.
+lemma bidirectional_data_and_replay:
+  exists-trace
+  "Ex a b app m addr n p c k n2 q d k2 #j #s #i #r #u #t #v.
+     CheckedAuth(a,b,app,m,addr)@j & Accepted(a,b,app,m,addr)@i & not (a = b)
+     & Sent('B','A',m,'data',n,p,c)@s & PrivateData(m,k,p)@s
+     & Received('B','A',m,'data',n,p,c,k)@r
+     & Received('B','A',m,'data',n,p,c,k)@u
+     & Sent('A','B',m,'data',n2,q,d)@t & PrivateData(m,k2,q)@t
+     & Received('A','B',m,'data',n2,q,d,k2)@v
+     & j < s & s < i & i < r & r < u & u < t & t < v
+     & not (Ex x #h. StaticLeak(x)@h)
+     & not (Ex x ck #h. CookieLeak(x,ck)@h)"
+
+end

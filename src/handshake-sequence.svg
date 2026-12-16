@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="680" height="926" viewBox="0 0 680 926" role="img" aria-labelledby="title description">
   <title id="title">ADP handshake and shared key derivation</title>
-  <desc id="description">A and B hold static ML-KEM key pairs. A samples Nonce_A for INIT. B encapsulates to A, samples Nonce_C, and seals id_A and k under the current epoch key. CHALLENGE echoes Nonce_A. A matches the responder endpoint and Nonce_A, decapsulates, encapsulates to B, and derives master before AUTH. On receipt of AUTH, B opens the cookie, decapsulates ct_B, and derives master, the session keys, and SID. B verifies Client_MAC before sending ACK. B then sends its first keep-alive PING. Once A verifies ACK, it can send DATA and answer PING with PONG.</desc>
+  <desc id="description">A and B hold static ML-KEM key pairs. A samples Nonce_A for INIT. B encapsulates to A, samples Nonce_C, and seals id_A and k under the current epoch key. CHALLENGE echoes Nonce_A. A matches the responder endpoint and Nonce_A, decapsulates, encapsulates to B, and derives master before AUTH. On receipt of AUTH, B opens the cookie, decapsulates ct_B, and derives master, the session keys, and SID. B verifies Client_MAC before sending ACK. B then sends its first keep-alive PING and may send DATA immediately. A silently discards DATA until it verifies ACK, then may send DATA and answer PING with PONG.</desc>
   <rect width="680" height="926" rx="8" fill="#ffffff"/>
   <path d="M92 46 V911 M588 46 V911" fill="none" stroke="#91a1ac" stroke-dasharray="4 5"/>
 
@@ -73,7 +73,7 @@
     <path d="M588 29 H92" stroke="#294858" stroke-width="2"/>
     <path d="M92 29 l11 -5 v10 z" fill="#294858"/>
   </g>
-  <text x="340" y="757" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="14" fill="#405969">After A verifies ACK, DATA may flow while keep-alives run.</text>
+  <text x="340" y="757" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="14" fill="#405969">B may send DATA after sending ACK. A discards DATA until it verifies ACK.</text>
   <g transform="translate(0 784)" font-family="Menlo, monospace" text-anchor="middle" fill="#172f40">
     <text x="340" font-size="15" font-weight="bold">PING</text>
     <text x="340" y="19" font-size="14">SID || Nonce || Ciphertext || Tag</text>

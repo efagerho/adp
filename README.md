@@ -38,4 +38,4 @@ loop {
 
 The [handshake](adp/handshake.rs) uses RustCrypto's `ml-kem`, `tiny-keccak` for SHA3-256 and KMAC256, and `chacha20poly1305` for XChaCha20-Poly1305. Run `cargo test --locked` for the protocol and loopback tests.
 
-The [Tamarin proof](verification/README.md) covers symbolic handshake agreement, traffic-key secrecy and cookie binding, including the effects of key compromise.
+The [Tamarin proofs](verification/README.md) cover handshake transcripts, key compromise, session uniqueness, datagram authentication and secrecy, and replay across sessions. They also check when a keep-alive reply confirms receipt of `ACK`.
