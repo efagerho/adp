@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="926" viewBox="0 0 680 926" role="img" aria-labelledby="title description">
+  <title id="title">ADP handshake and shared key derivation</title>
+  <desc id="description">A and B hold static ML-KEM key pairs. A samples Nonce_A for INIT. B encapsulates to A, samples Nonce_C, and seals id_A and k under the current epoch key. CHALLENGE echoes Nonce_A. A matches the responder endpoint and Nonce_A, decapsulates, encapsulates to B, and derives master before AUTH. On receipt of AUTH, B opens the cookie, decapsulates ct_B, and derives master, the session keys, and SID. B verifies Client_MAC before sending ACK. B then sends its first keep-alive PING. Once A verifies ACK, it can send DATA and answer PING with PONG.</desc>
+  <rect width="680" height="926" rx="8" fill="#ffffff"/>
+  <path d="M92 46 V911 M588 46 V911" fill="none" stroke="#91a1ac" stroke-dasharray="4 5"/>
+
+  <g font-family="Helvetica, sans-serif" text-anchor="middle" fill="#172f40">
+    <rect x="20" y="12" width="144" height="34" rx="6" fill="#155e63"/>
+    <text x="92" y="35" font-size="16" font-weight="bold" fill="#ffffff">Initiator A</text>
+    <rect x="516" y="12" width="144" height="34" rx="6" fill="#354d82"/>
+    <text x="588" y="35" font-size="16" font-weight="bold" fill="#ffffff">Responder B</text>
+
+    <rect x="20" y="57" width="296" height="54" rx="6" fill="#eff8f6" stroke="#8ab9b5"/>
+    <text x="168" y="78" font-size="14">Static (pk_A, sk_A), trusted pk_B</text>
+    <text x="168" y="99" font-size="14" font-family="Menlo, monospace">Nonce_A ← {0,1}¹²⁸</text>
+    <rect x="364" y="57" width="296" height="54" rx="6" fill="#f0f4fb" stroke="#a4b4d2"/>
+    <text x="512" y="78" font-size="14">Static (pk_B, sk_B)</text>
+    <text x="512" y="99" font-size="14" font-family="Menlo, monospace">K_curr ← {0,1}²⁵⁶ <tspan font-family="Helvetica, sans-serif">per epoch</tspan></text>
+  </g>
+
+  <g transform="translate(0 136)" font-family="Menlo, monospace" text-anchor="middle" fill="#172f40">
+    <text x="340" font-size="15" font-weight="bold">INIT</text>
+    <text x="340" y="19" font-size="14">App_ID || Target_Hint || Nonce_A || pk_A</text>
+    <path d="M92 29 H588" stroke="#294858" stroke-width="2"/>
+    <path d="M588 29 l-11 -5 v10 z" fill="#294858"/>
+  </g>
+  <g font-family="Helvetica, sans-serif" font-size="14" text-anchor="middle" fill="#172f40">
+    <rect x="364" y="172" width="296" height="48" rx="6" fill="#f0f4fb" stroke="#a4b4d2"/>
+    <text x="512" y="191" font-family="Menlo, monospace">(ss_A, ct_A) ← Encaps(pk_A)</text>
+    <text x="512" y="211" font-family="Menlo, monospace">Nonce_C ← {0,1}¹⁹²</text>
+    <rect x="364" y="226" width="296" height="30" rx="6" fill="#fff5dc" stroke="#bc9950"/>
+    <text x="512" y="246">Derive k.</text>
+    <rect x="364" y="262" width="296" height="30" rx="6" fill="#f0f4fb" stroke="#a4b4d2"/>
+    <text x="512" y="282">Seal id_A || k in Cookie.</text>
+  </g>
+
+  <g transform="translate(0 312)" font-family="Menlo, monospace" text-anchor="middle" fill="#172f40">
+    <text x="340" font-size="15" font-weight="bold">CHALLENGE</text>
+    <text x="340" y="19" font-size="14">Nonce_A || Cookie || ct_A</text>
+    <path d="M588 29 H92" stroke="#294858" stroke-width="2"/>
+    <path d="M92 29 l11 -5 v10 z" fill="#294858"/>
+  </g>
+  <g font-family="Helvetica, sans-serif" font-size="14" text-anchor="middle" fill="#172f40">
+    <rect x="20" y="350" width="296" height="48" rx="6" fill="#eff8f6" stroke="#8ab9b5"/>
+    <text x="168" y="369" font-family="Menlo, monospace">ss_A := Decaps(sk_A, ct_A)</text>
+    <text x="168" y="389" font-family="Menlo, monospace">(ss_B, ct_B) ← Encaps(pk_B)</text>
+    <rect x="20" y="404" width="296" height="48" rx="6" fill="#fff5dc" stroke="#bc9950"/>
+    <text x="168" y="423">Derive k, then master.</text>
+    <text x="168" y="443">From master, derive session keys and SID.</text>
+  </g>
+
+  <g transform="translate(0 473)" font-family="Menlo, monospace" text-anchor="middle" fill="#172f40">
+    <text x="340" font-size="15" font-weight="bold">AUTH</text>
+    <text x="340" y="19" font-size="14">Cookie || ct_B || Client_MAC</text>
+    <path d="M92 29 H588" stroke="#294858" stroke-width="2"/>
+    <path d="M588 29 l-11 -5 v10 z" fill="#294858"/>
+  </g>
+  <g font-family="Helvetica, sans-serif" font-size="14" text-anchor="middle" fill="#172f40">
+    <rect x="364" y="512" width="296" height="48" rx="6" fill="#f0f4fb" stroke="#a4b4d2"/>
+    <text x="512" y="531">Open Cookie to recover id_A and k.</text>
+    <text x="512" y="551" font-family="Menlo, monospace">ss_B := Decaps(sk_B, ct_B)</text>
+    <rect x="364" y="566" width="296" height="30" rx="6" fill="#fff5dc" stroke="#bc9950"/>
+    <text x="512" y="586">Derive master, session keys, and SID.</text>
+    <rect x="364" y="602" width="296" height="30" rx="6" fill="#f0f4fb" stroke="#a4b4d2"/>
+    <text x="512" y="622">Verify Client_MAC.</text>
+    <rect x="20" y="641" width="640" height="40" rx="6" fill="#e5ecef" stroke="#647985"/>
+    <text x="340" y="666" font-size="15" font-weight="bold">Both peers have derived master, K_A2B, K_B2A, K_auth, SID</text>
+  </g>
+
+  <g transform="translate(0 702)" font-family="Menlo, monospace" text-anchor="middle" fill="#172f40">
+    <text x="340" font-size="15" font-weight="bold">ACK</text>
+    <text x="340" y="19" font-size="14">Cookie_Prefix || Observed_Addr || Server_MAC</text>
+    <path d="M588 29 H92" stroke="#294858" stroke-width="2"/>
+    <path d="M92 29 l11 -5 v10 z" fill="#294858"/>
+  </g>
+  <text x="340" y="757" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="14" fill="#405969">After A verifies ACK, DATA may flow while keep-alives run.</text>
+  <g transform="translate(0 784)" font-family="Menlo, monospace" text-anchor="middle" fill="#172f40">
+    <text x="340" font-size="15" font-weight="bold">PING</text>
+    <text x="340" y="19" font-size="14">SID || Nonce || Ciphertext || Tag</text>
+    <path d="M588 29 H92" stroke="#294858" stroke-width="2"/>
+    <path d="M92 29 l11 -5 v10 z" fill="#294858"/>
+  </g>
+  <g transform="translate(0 833)" font-family="Menlo, monospace" text-anchor="middle" fill="#172f40">
+    <text x="340" font-size="15" font-weight="bold">PONG</text>
+    <text x="340" y="19" font-size="14">SID || Nonce || Ciphertext || Tag</text>
+    <path d="M92 29 H588" stroke="#294858" stroke-width="2"/>
+    <path d="M588 29 l-11 -5 v10 z" fill="#294858"/>
+  </g>
+  <g transform="translate(0 882)" font-family="Menlo, monospace" text-anchor="middle" fill="#172f40">
+    <text x="340" font-size="15" font-weight="bold">DATA</text>
+    <text x="340" y="19" font-size="14">SID || Nonce || Ciphertext || Tag</text>
+    <path d="M92 29 H588" stroke="#294858" stroke-width="2" stroke-dasharray="6 4"/>
+    <path d="M92 29 l11 -5 v10 z M588 29 l-11 -5 v10 z" fill="#294858"/>
+  </g>
+</svg>

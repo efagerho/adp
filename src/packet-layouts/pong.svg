@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="148" viewBox="0 0 720 148" role="img" aria-labelledby="title description">
+  <title id="title">PONG packet layout</title>
+  <desc id="description">Bidirectional PONG packet, 74 bytes. Fields in wire order: Version, Type, SID, Nonce, Ciphertext, Tag. Field boundaries in bytes: 0, 1, 2, 18, 42, 58, 74.</desc>
+  <rect width="720" height="148" rx="8" fill="#ffffff"/>
+  <rect x="28" y="12" width="124" height="32" rx="6" fill="#294858"/>
+  <text x="90" y="34" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="17" fill="#ffffff" font-weight="bold">PONG</text>
+  <text x="166" y="33" text-anchor="start" font-family="Helvetica, sans-serif" font-size="16" fill="#294858" font-weight="bold">A ↔ B</text>
+  <text x="692" y="33" text-anchor="end" font-family="Helvetica, sans-serif" font-size="16" fill="#172f40">74 bytes</text>
+  <rect x="28" y="78" width="86" height="56" fill="#e5ecef" stroke="#91a1ac"/>
+  <path d="M28 73 v5" stroke="#647985"/>
+  <text x="28" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">0</text>
+  <text x="71" y="101" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Version</text>
+  <text x="71" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">0x01 · 1 B</text>
+  <rect x="114" y="78" width="82" height="56" fill="#e5ecef" stroke="#91a1ac"/>
+  <path d="M114 73 v5" stroke="#647985"/>
+  <text x="114" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">1</text>
+  <text x="155" y="101" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Type</text>
+  <text x="155" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">0x07 · 1 B</text>
+  <rect x="196" y="78" width="88" height="56" fill="#eff4f6" stroke="#91a1ac"/>
+  <path d="M196 73 v5" stroke="#647985"/>
+  <text x="196" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">2</text>
+  <text x="240" y="101" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">SID</text>
+  <text x="240" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">16 B</text>
+  <rect x="284" y="78" width="120" height="56" fill="#eff4f6" stroke="#91a1ac"/>
+  <path d="M284 73 v5" stroke="#647985"/>
+  <text x="284" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">18</text>
+  <text x="344" y="101" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Nonce</text>
+  <text x="344" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">24 B</text>
+  <rect x="404" y="78" width="180" height="56" fill="#eff4f6" stroke="#91a1ac"/>
+  <path d="M404 73 v5" stroke="#647985"/>
+  <text x="404" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">42</text>
+  <text x="494" y="101" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Ciphertext</text>
+  <text x="494" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">16 B</text>
+  <rect x="584" y="78" width="108" height="56" fill="#eff4f6" stroke="#91a1ac"/>
+  <path d="M584 73 v5" stroke="#647985"/>
+  <text x="584" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">58</text>
+  <text x="638" y="101" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Tag</text>
+  <text x="638" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">16 B</text>
+  <path d="M692 73 v5" stroke="#647985"/>
+  <text x="692" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">74</text>
+</svg>

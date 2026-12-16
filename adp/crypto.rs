@@ -1,0 +1,93 @@
+use chacha20poly1305::{
+    XChaCha20Poly1305,
+    aead::{Aead, KeyInit, Payload},
+};
+use ml_kem::{DecapsulationKey768, EncapsulationKey768, KeyExport, TryKeyInit};
+use std::io;
+use tiny_keccak::{Hasher, Kmac, Sha3};
+use zeroize::Zeroizing;
+
+pub(crate) type Secret = Zeroizing<[u8; 32]>;
+
+pub struct Identity {
+    pub(crate) key: DecapsulationKey768,
+    pub(crate) public: PublicKey,
+}
+
+pub struct PublicKey {
+    pub(crate) key: EncapsulationKey768,
+    pub(crate) id: [u8; 32],
+}
+
+impl Identity {
+    pub fn from_seed(seed: &[u8; 64]) -> Self {
+        let key = DecapsulationKey768::from_seed((*seed).into());
+        let public = PublicKey::from_key(key.encapsulation_key().clone());
+        Self { key, public }
+    }
+
+    pub fn public_key(&self) -> &PublicKey {
+        &self.public
+    }
+}
+
+impl PublicKey {
+    /// Decode the FIPS 203 public key, including its modulus check.
+    pub fn from_bytes(bytes: &[u8]) -> io::Result<Self> {
+        EncapsulationKey768::new_from_slice(bytes)
+            .map(Self::from_key)
+            .map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidData, "invalid ML-KEM-768 public key")
+            })
+    }
+
+    fn from_key(key: EncapsulationKey768) -> Self {
+        let mut hash = Sha3::v256();
+        hash.update(&key.to_bytes());
+        let mut id = [0; 32];
+        hash.finalize(&mut id);
+        Self { key, id }
+    }
+
+    pub fn to_bytes(&self) -> [u8; 1184] {
+        self.key.to_bytes().into()
+    }
+
+    pub fn id(&self) -> &[u8; 32] {
+        &self.id
+    }
+}
+
+pub(crate) fn random<const N: usize>() -> [u8; N] {
+    let mut value = [0; N];
+    getrandom::fill(&mut value).expect("operating system randomness unavailable");
+    value
+}
+
+pub(crate) fn mac(key: &[u8], purpose: &[u8], fields: &[&[u8]]) -> Secret {
+    let label = [b"ADP-".as_slice(), purpose, &[1]].concat();
+    let mut h = Kmac::v256(key, &label);
+    for field in fields {
+        h.update(field);
+    }
+    let mut out = Secret::default();
+    h.finalize(out.as_mut());
+    out
+}
+
+/// Wire encoding shared by cookies and session records: nonce || ciphertext || tag.
+pub(crate) fn seal(key: &Secret, aad: &[u8], msg: &[u8]) -> Vec<u8> {
+    let cipher = XChaCha20Poly1305::new((&**key).into());
+    let nonce = random::<24>();
+    let encrypted = cipher
+        .encrypt((&nonce).into(), Payload { msg, aad })
+        .expect("UDP payload fits AEAD");
+    [nonce.as_slice(), &encrypted].concat()
+}
+
+pub(crate) fn open(key: &Secret, aad: &[u8], sealed: &[u8]) -> Option<Vec<u8>> {
+    let (nonce, msg) = sealed.split_first_chunk::<24>()?;
+    XChaCha20Poly1305::new((&**key).into())
+        .decrypt(nonce.into(), Payload { msg, aad })
+        .ok()
+}

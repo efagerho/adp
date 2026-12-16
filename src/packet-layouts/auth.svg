@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="148" viewBox="0 0 720 148" role="img" aria-labelledby="title description">
+  <title id="title">AUTH packet layout</title>
+  <desc id="description">AUTH packet from A to B, 1,226 bytes. Fields in wire order: Version, Type, Cookie, ct_B, Client_MAC. Field boundaries in bytes: 0, 1, 2, 106, 1194, 1226.</desc>
+  <rect width="720" height="148" rx="8" fill="#ffffff"/>
+  <rect x="28" y="12" width="124" height="32" rx="6" fill="#155e63"/>
+  <text x="90" y="34" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="17" fill="#ffffff" font-weight="bold">AUTH</text>
+  <text x="166" y="33" text-anchor="start" font-family="Helvetica, sans-serif" font-size="16" fill="#155e63" font-weight="bold">A → B</text>
+  <text x="692" y="33" text-anchor="end" font-family="Helvetica, sans-serif" font-size="16" fill="#172f40">1,226 bytes</text>
+  <rect x="28" y="78" width="86" height="56" fill="#e5ecef" stroke="#91a1ac"/>
+  <path d="M28 73 v5" stroke="#647985"/>
+  <text x="28" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">0</text>
+  <text x="71" y="101" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Version</text>
+  <text x="71" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">0x01 · 1 B</text>
+  <rect x="114" y="78" width="82" height="56" fill="#e5ecef" stroke="#91a1ac"/>
+  <path d="M114 73 v5" stroke="#647985"/>
+  <text x="114" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">1</text>
+  <text x="155" y="101" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Type</text>
+  <text x="155" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">0x03 · 1 B</text>
+  <rect x="196" y="78" width="132" height="56" fill="#eff8f6" stroke="#91a1ac"/>
+  <path d="M196 73 v5" stroke="#647985"/>
+  <text x="196" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">2</text>
+  <text x="262" y="101" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Cookie</text>
+  <text x="262" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">104 B</text>
+  <rect x="328" y="78" width="204" height="56" fill="#eff8f6" stroke="#91a1ac"/>
+  <path d="M328 73 v5" stroke="#647985"/>
+  <text x="328" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">106</text>
+  <text x="430" y="101" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">ct_B</text>
+  <text x="430" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">1,088 B</text>
+  <rect x="532" y="78" width="160" height="56" fill="#eff8f6" stroke="#91a1ac"/>
+  <path d="M532 73 v5" stroke="#647985"/>
+  <text x="532" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">1194</text>
+  <text x="612" y="101" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Client_MAC</text>
+  <text x="612" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">32 B</text>
+  <path d="M692 73 v5" stroke="#647985"/>
+  <text x="692" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">1226</text>
+</svg>

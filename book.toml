@@ -1,0 +1,4 @@
+[book]
+title = "Authenticated Datagram Protocol (ADP) Specification"
+language = "en"
+src = "src"

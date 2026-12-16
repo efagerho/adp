@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="148" viewBox="0 0 720 148" role="img" aria-labelledby="title description">
+  <title id="title">INIT packet layout</title>
+  <desc id="description">INIT packet from A to B, 1,232 bytes. Fields in wire order: Version, Type, App_ID, Target_Hint, Nonce_A, pk_A. Field boundaries in bytes: 0, 1, 2, 18, 32, 48, 1232.</desc>
+  <rect width="720" height="148" rx="8" fill="#ffffff"/>
+  <rect x="28" y="12" width="124" height="32" rx="6" fill="#155e63"/>
+  <text x="90" y="34" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="17" fill="#ffffff" font-weight="bold">INIT</text>
+  <text x="166" y="33" text-anchor="start" font-family="Helvetica, sans-serif" font-size="16" fill="#155e63" font-weight="bold">A → B</text>
+  <text x="692" y="33" text-anchor="end" font-family="Helvetica, sans-serif" font-size="16" fill="#172f40">1,232 bytes</text>
+  <rect x="28" y="78" width="86" height="56" fill="#e5ecef" stroke="#91a1ac"/>
+  <path d="M28 73 v5" stroke="#647985"/>
+  <text x="28" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">0</text>
+  <text x="71" y="101" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Version</text>
+  <text x="71" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">0x01 · 1 B</text>
+  <rect x="114" y="78" width="82" height="56" fill="#e5ecef" stroke="#91a1ac"/>
+  <path d="M114 73 v5" stroke="#647985"/>
+  <text x="114" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">1</text>
+  <text x="155" y="101" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Type</text>
+  <text x="155" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">0x01 · 1 B</text>
+  <rect x="196" y="78" width="96" height="56" fill="#eff8f6" stroke="#91a1ac"/>
+  <path d="M196 73 v5" stroke="#647985"/>
+  <text x="196" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">2</text>
+  <text x="244" y="101" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">App_ID</text>
+  <text x="244" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">16 B</text>
+  <rect x="292" y="78" width="136" height="56" fill="#eff8f6" stroke="#91a1ac"/>
+  <path d="M292 73 v5" stroke="#647985"/>
+  <text x="292" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">18</text>
+  <text x="360" y="101" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Target_Hint</text>
+  <text x="360" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">14 B</text>
+  <rect x="428" y="78" width="112" height="56" fill="#eff8f6" stroke="#91a1ac"/>
+  <path d="M428 73 v5" stroke="#647985"/>
+  <text x="428" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">32</text>
+  <text x="484" y="101" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Nonce_A</text>
+  <text x="484" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">16 B</text>
+  <rect x="540" y="78" width="152" height="56" fill="#eff8f6" stroke="#91a1ac"/>
+  <path d="M540 73 v5" stroke="#647985"/>
+  <text x="540" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">48</text>
+  <text x="616" y="101" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">pk_A</text>
+  <text x="616" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">1,184 B</text>
+  <path d="M692 73 v5" stroke="#647985"/>
+  <text x="692" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">1232</text>
+</svg>

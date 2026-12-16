@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="265" viewBox="0 0 720 265" role="img" aria-labelledby="title description">
+  <title id="title">CHALLENGE packet layout</title>
+  <desc id="description">CHALLENGE packet from B to A, 1,210 bytes. Fields in wire order: Version, Type, Nonce_A, Cookie, ct_A. Field boundaries in bytes: 0, 1, 2, 18, 122, 1210. Inside Cookie: Nonce_C at 0 (24 B · clear), id_A at 24 (32 B · encrypted), k at 56 (32 B · encrypted), Tag_C at 88 (16 B · Poly1305); end 104.</desc>
+  <rect width="720" height="265" rx="8" fill="#ffffff"/>
+  <rect x="28" y="12" width="124" height="32" rx="6" fill="#354d82"/>
+  <text x="90" y="34" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="17" fill="#ffffff" font-weight="bold">CHALLENGE</text>
+  <text x="166" y="33" text-anchor="start" font-family="Helvetica, sans-serif" font-size="16" fill="#354d82" font-weight="bold">B → A</text>
+  <text x="692" y="33" text-anchor="end" font-family="Helvetica, sans-serif" font-size="16" fill="#172f40">1,210 bytes</text>
+  <rect x="28" y="78" width="86" height="56" fill="#e5ecef" stroke="#91a1ac"/>
+  <path d="M28 73 v5" stroke="#647985"/>
+  <text x="28" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">0</text>
+  <text x="71" y="101" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Version</text>
+  <text x="71" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">0x01 · 1 B</text>
+  <rect x="114" y="78" width="82" height="56" fill="#e5ecef" stroke="#91a1ac"/>
+  <path d="M114 73 v5" stroke="#647985"/>
+  <text x="114" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">1</text>
+  <text x="155" y="101" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Type</text>
+  <text x="155" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">0x02 · 1 B</text>
+  <rect x="196" y="78" width="112" height="56" fill="#f0f4fb" stroke="#91a1ac"/>
+  <path d="M196 73 v5" stroke="#647985"/>
+  <text x="196" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">2</text>
+  <text x="252" y="101" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Nonce_A</text>
+  <text x="252" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">16 B</text>
+  <rect x="308" y="78" width="144" height="56" fill="#f0f4fb" stroke="#91a1ac"/>
+  <path d="M308 73 v5" stroke="#647985"/>
+  <text x="308" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">18</text>
+  <text x="380" y="101" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Cookie</text>
+  <text x="380" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">104 B</text>
+  <rect x="452" y="78" width="240" height="56" fill="#f0f4fb" stroke="#91a1ac"/>
+  <path d="M452 73 v5" stroke="#647985"/>
+  <text x="452" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">122</text>
+  <text x="572" y="101" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">ct_A</text>
+  <text x="572" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">1,088 B</text>
+  <path d="M692 73 v5" stroke="#647985"/>
+  <text x="692" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">1210</text>
+  <text x="28" y="169" text-anchor="start" font-family="Helvetica, sans-serif" font-size="15" fill="#354d82" font-weight="bold">Cookie layout</text>
+  <text x="692" y="169" text-anchor="end" font-family="Helvetica, sans-serif" font-size="13" fill="#405969">Offsets within Cookie</text>
+  <rect x="28" y="195" width="166" height="56" fill="#f0f4fb" stroke="#91a1ac"/>
+  <path d="M28 190 v5" stroke="#647985"/>
+  <text x="28" y="186" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">0</text>
+  <text x="111" y="218" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Nonce_C</text>
+  <text x="111" y="238" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">24 B · clear</text>
+  <rect x="194" y="195" width="166" height="56" fill="#f0f4fb" stroke="#91a1ac"/>
+  <path d="M194 190 v5" stroke="#647985"/>
+  <text x="194" y="186" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">24</text>
+  <text x="277" y="218" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">id_A</text>
+  <text x="277" y="238" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">32 B · encrypted</text>
+  <rect x="360" y="195" width="166" height="56" fill="#f0f4fb" stroke="#91a1ac"/>
+  <path d="M360 190 v5" stroke="#647985"/>
+  <text x="360" y="186" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">56</text>
+  <text x="443" y="218" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">k</text>
+  <text x="443" y="238" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">32 B · encrypted</text>
+  <rect x="526" y="195" width="166" height="56" fill="#f0f4fb" stroke="#91a1ac"/>
+  <path d="M526 190 v5" stroke="#647985"/>
+  <text x="526" y="186" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">88</text>
+  <text x="609" y="218" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Tag_C</text>
+  <text x="609" y="238" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">16 B · Poly1305</text>
+  <path d="M692 190 v5" stroke="#647985"/>
+  <text x="692" y="186" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">104</text>
+</svg>

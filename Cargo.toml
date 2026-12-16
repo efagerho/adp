@@ -1,0 +1,22 @@
+[package]
+name = "adp"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "adp/lib.rs"
+
+[[bin]]
+name = "adp"
+path = "adp/main.rs"
+
+[dependencies]
+base64 = "0.22"
+chacha20poly1305 = "0.10"
+getrandom = "0.4"
+ml-kem = { version = "0.3", features = ["getrandom", "zeroize"] }
+subtle = "2"
+tiny-keccak = { version = "2", features = ["sha3", "kmac"] }
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
+zeroize = "1"
