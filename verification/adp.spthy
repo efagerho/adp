@@ -1,0 +1,150 @@
+theory ADP_v1
+begin
+
+builtins: asymmetric-encryption, symmetric-encryption, hashing
+
+// Each free function denotes one distinct fixed KMAC label or truncation.
+functions: k1/6, master/6, a2b/1, b2a/1, authkey/1, sid/1,
+           cauth/3, sack/4, hint14/1
+
+rule New_identity:
+  [ Fr(~sk) ]
+  --[ Honest(h(pk(~sk))) ]->
+  [ !Identity(~sk), Out(pk(~sk)) ]
+
+rule Reveal_static:
+  [ !Identity(~sk) ]
+  --[ StaticLeak(h(pk(~sk))) ]->
+  [ Out(~sk) ]
+
+// Each epoch has independent coins. Keeping old epochs usable overapproximates
+// the two-key acceptance window for the agreement and secrecy properties.
+rule New_epoch:
+  [ !Identity(~b), Fr(~ck) ]
+  -->
+  [ !Epoch(~b,~ck) ]
+
+rule Reveal_epoch:
+  [ !Epoch(~b,~ck) ]
+  --[ CookieLeak(h(pk(~b)),~ck) ]->
+  [ Out(~ck) ]
+
+rule Initiator_INIT:
+  [ !Identity(~a), In(<bpk,$app,$dst>), Fr(~n) ]
+  -->
+  [ WaitChallenge(~a,bpk,$app,$dst,~n),
+    Out(<'init',$app,hint14(h(bpk)),~n,pk(~a)>) ]
+
+rule Responder_CHALLENGE:
+  let a = h(apk)
+      b = h(pk(~b))
+      cta = aenc(~ssa,apk)
+      k = k1(~ssa,$app,a,b,n,cta)
+      nc = <~pref,~tail>
+      cookie = <nc,senc(<'cookie',nc,$app,$src,a,k>,~ck)>
+  in
+  [ !Epoch(~b,~ck), In(<'init',$app,hint14(b),n,apk>), In(<$src,$dst>),
+    Fr(~ssa), Fr(~pref), Fr(~tail) ]
+  --[ Issued(b,$app,$src,cookie), Encapsulated(a,~ssa) ]->
+  [ Out(<$dst,'challenge',n,cookie,cta>) ]
+
+rule Initiator_AUTH:
+  let a = h(pk(~a))
+      b = h(bpk)
+      cookie = <<pref,tail>,box>
+      k = k1(adec(cta,~a),$app,a,b,~n,cta)
+      ctb = aenc(~ssb,bpk)
+      m = master(k,~ssb,cookie,a,b,ctb)
+  in
+  [ WaitChallenge(~a,bpk,$app,$dst,~n),
+    In(<$dst,'challenge',~n,cookie,cta>), Fr(~ssb) ]
+  --[ SentAuth(a,b,$app,m), Encapsulated(b,~ssb) ]->
+  [ WaitAck(a,b,$app,$dst,pref,m),
+    Out(<'auth',cookie,ctb,cauth(authkey(m),cookie,ctb)>) ]
+
+rule Responder_ACK:
+  let b = h(pk(~b))
+      nc = <pref,tail>
+      cookie = <nc,senc(<'cookie',nc,$app,$src,a,k>,~ck)>
+      m = master(k,adec(ctb,~b),cookie,a,b,ctb)
+  in
+  [ !Epoch(~b,~ck), In(<$src,$dst>),
+    In(<'auth',cookie,ctb,cauth(authkey(m),cookie,ctb)>) ]
+  --[ CheckedAuth(a,b,$app,m,$src), UsedCookie(b,$app,$src,cookie,~ck),
+      Answered(b,cookie,ctb,m) ]->
+  [ Out(<$dst,'ack',pref,$src,sack(authkey(m),pref,$src,sid(m))>),
+    Out(sid(m)) ]
+
+rule Initiator_accept:
+  [ WaitAck(a,b,$app,$dst,pref,m),
+    In(<$dst,'ack',pref,$obs,sack(authkey(m),pref,$obs,sid(m))>) ]
+  --[ Accepted(a,b,$app,m,$obs) ]->
+  [ Out(sid(m)) ]
+
+lemma honest_exchange:
+  exists-trace
+  "Ex a b app m addr #i #j #l.
+     SentAuth(a,b,app,m)@i & CheckedAuth(a,b,app,m,addr)@j & Accepted(a,b,app,m,addr)@l
+     & i < j & j < l & not (a = b)
+     & not (Ex p #t. StaticLeak(p)@t)
+     & not (Ex p ck #t. CookieLeak(p,ck)@t)"
+
+lemma cookie_binding [reuse]:
+  "All b app addr cookie ck #i. UsedCookie(b,app,addr,cookie,ck)@i ==>
+     (Ex #j. Issued(b,app,addr,cookie)@j & j < i)
+     | (Ex #j. CookieLeak(b,ck)@j & j < i)"
+
+lemma kem_secret_source [reuse]:
+  "All p s #h #i #u. Honest(p)@h & Encapsulated(p,s)@i & K(s)@u ==>
+     (Ex #x. StaticLeak(p)@x & x < u)"
+
+lemma responder_agreement:
+  "All a b app m addr #h #i. Honest(a)@h & CheckedAuth(a,b,app,m,addr)@i ==>
+     (Ex #j. SentAuth(a,b,app,m)@j & j < i)
+     | (Ex #j. StaticLeak(a)@j & j < i)
+     | (Ex ck #j. CookieLeak(b,ck)@j & j < i)"
+
+lemma initiator_agreement:
+  "All a b app m addr #h #i. Honest(b)@h & Accepted(a,b,app,m,addr)@i ==>
+     (Ex #j. CheckedAuth(a,b,app,m,addr)@j & j < i)
+     | (Ex #j. StaticLeak(b)@j & j < i)
+     | (Ex ck #j. CookieLeak(b,ck)@j & j < i)"
+
+// Even if an epoch key is exposed, the ACK still confirms the master and
+// observed address under B's static identity. This lemma omits B's App_ID.
+lemma initiator_key_confirmation:
+  "All a b app m addr #h #i. Honest(b)@h & Accepted(a,b,app,m,addr)@i ==>
+     (Ex other_app #j. CheckedAuth(a,b,other_app,m,addr)@j & j < i)
+     | (Ex #j. StaticLeak(b)@j & j < i)"
+
+// Both roles participated in this session. Even knowing one static key
+// throughout does not by itself disclose either directional traffic key.
+lemma traffic_secrecy:
+  "All a b app m addr cookie ck t #i #j #u.
+     SentAuth(a,b,app,m)@i & CheckedAuth(a,b,app,m,addr)@j
+     & UsedCookie(b,app,addr,cookie,ck)@j
+     & K(t)@u & (t = a2b(m) | t = b2a(m)) ==>
+     (Ex #y. StaticLeak(b)@y & y < u)
+     & ((Ex #x. StaticLeak(a)@x & x < u) | (Ex #x. CookieLeak(b,ck)@x & x < u))"
+
+lemma dual_static_limit:
+  exists-trace
+  "Ex a b app m addr #j #i #x #y #u.
+     CheckedAuth(a,b,app,m,addr)@j & Accepted(a,b,app,m,addr)@i & j < i
+     & StaticLeak(a)@x & StaticLeak(b)@y & i < x & i < y
+     & K(<a2b(m),b2a(m)>)@u & x < u & y < u & not (a = b)
+     & not (Ex p ck #t. CookieLeak(p,ck)@t)"
+
+lemma retry_same_master:
+  "All b cookie ctb m1 m2 #i #j.
+     Answered(b,cookie,ctb,m1)@i & Answered(b,cookie,ctb,m2)@j ==> m1 = m2"
+
+lemma retry_possible:
+  exists-trace
+  "Ex a b app m addr cookie ctb #i #j #l.
+     Answered(b,cookie,ctb,m)@i & Answered(b,cookie,ctb,m)@j & i < j
+     & Accepted(a,b,app,m,addr)@l & j < l & not (a = b)
+     & not (Ex p #t. StaticLeak(p)@t)
+     & not (Ex p ck #t. CookieLeak(p,ck)@t)"
+
+end

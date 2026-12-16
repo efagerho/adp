@@ -37,3 +37,5 @@ loop {
 `Server::recv` drives handshakes and timers. It yields only application data, along with the session ID. `server.session(&sid)` exposes the peer identity and verified address. Both roles use the same [Session](adp/session.rs) for traffic keys, record authentication and keep-alives. The demo bounds the server table at 4,096 live sessions. As with UDP, a slow receiver can lose datagrams.
 
 The [handshake](adp/handshake.rs) uses RustCrypto's `ml-kem`, `tiny-keccak` for SHA3-256 and KMAC256, and `chacha20poly1305` for XChaCha20-Poly1305. Run `cargo test --locked` for the protocol and loopback tests.
+
+The [Tamarin proof](verification/README.md) covers symbolic handshake agreement, traffic-key secrecy and cookie binding, including the effects of key compromise.
