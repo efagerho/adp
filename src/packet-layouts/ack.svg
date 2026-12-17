@@ -1,11 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="720" height="148" viewBox="0 0 720 148" role="img" aria-labelledby="title description">
   <title id="title">ACK packet layout</title>
-  <desc id="description">ACK, B → A, 834 bytes. Version at 0, Type at 1, Cookie_Prefix at 2, ct_E at 18, Token at 786, Server_MAC at 802.</desc>
+  <desc id="description">ACK, B → A, 818 bytes. Version at 0, Type at 1, Cookie_Prefix at 2, ct_E at 18, Server_MAC at 786.</desc>
   <rect x="0" y="0" width="720" height="148" rx="8" fill="#ffffff" stroke="none"/>
   <rect x="28" y="12" width="124" height="32" rx="6" fill="#354d82" stroke="none"/>
   <text x="90" y="34" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="17" fill="white" font-weight="bold">ACK</text>
   <text x="166" y="33" text-anchor="start" font-family="Helvetica, sans-serif" font-size="16" fill="#354d82" font-weight="bold">B → A</text>
-  <text x="692" y="33" text-anchor="end" font-family="Helvetica, sans-serif" font-size="16" fill="#172f40">834 bytes</text>
+  <text x="692" y="33" text-anchor="end" font-family="Helvetica, sans-serif" font-size="16" fill="#172f40">818 bytes</text>
   <rect x="28" y="78" width="84" height="56" rx="0" fill="#e5ecef" stroke="#91a1ac"/>
   <path d="M28 73 v5" stroke="#647985"/>
   <text x="28" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">0</text>
@@ -21,21 +21,16 @@
   <text x="196" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">2</text>
   <text x="269" y="100" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Cookie_Prefix</text>
   <text x="269" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">16 B</text>
-  <rect x="342" y="78" width="130" height="56" rx="0" fill="#f0f4fb" stroke="#91a1ac"/>
+  <rect x="342" y="78" width="223" height="56" rx="0" fill="#f0f4fb" stroke="#91a1ac"/>
   <path d="M342 73 v5" stroke="#647985"/>
   <text x="342" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">18</text>
-  <text x="407" y="100" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">ct_E</text>
-  <text x="407" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">768 B</text>
-  <rect x="472" y="78" width="93" height="56" rx="0" fill="#f0f4fb" stroke="#91a1ac"/>
-  <path d="M472 73 v5" stroke="#647985"/>
-  <text x="472" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">786</text>
-  <text x="518" y="100" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Token</text>
-  <text x="518" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">16 B</text>
+  <text x="453.5" y="100" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">ct_E</text>
+  <text x="453.5" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">768 B</text>
   <rect x="565" y="78" width="127" height="56" rx="0" fill="#f0f4fb" stroke="#91a1ac"/>
   <path d="M565 73 v5" stroke="#647985"/>
-  <text x="565" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">802</text>
+  <text x="565" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">786</text>
   <text x="628" y="100" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Server_MAC</text>
   <text x="628" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">32 B</text>
   <path d="M692 73 v5" stroke="#647985"/>
-  <text x="692" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">834</text>
+  <text x="692" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">818</text>
 </svg>

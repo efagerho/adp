@@ -7,15 +7,15 @@ builtins: symmetric-encryption
 // Isolate record and probe behaviour from the KEMs. B has constructed
 // an ACK but has only pending state until it receives confirmation.
 rule Issue_ACK:
-  [ Fr(~m), Fr(~token), In(<$src,$dst>) ]
+  [ Fr(~m), In(<$src,$dst>) ]
   --[ Checked(~m) ]->
-  [ Pending(~m,$src,~token), AwaitAck(~m,$dst,~token),
-    Retry('B','A',~m,~token,b2a(~m)), !CanReveal(~m), Out(~token) ]
+  [ Pending(~m,$src,initialToken(~m)), AwaitAck(~m,$dst),
+    Retry('B','A',~m,initialToken(~m),b2a(~m)), !CanReveal(~m) ]
 
 rule Accept_ACK:
-  [ AwaitAck(m,addr,token) ]
+  [ AwaitAck(m,addr) ]
   --[ Opened(m) ]->
-  [ !Session('A','B',m,addr,a2b(m),b2a(m)), InitialReply(m,token) ]
+  [ !Session('A','B',m,addr,a2b(m),b2a(m)), InitialReply(m,initialToken(m)) ]
 
 rule Reveal:
   [ !CanReveal(m) ]

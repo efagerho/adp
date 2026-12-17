@@ -8,7 +8,7 @@ begin
 tactic: echo
 presort: s
 prio:
-  regex "last|∥|IssuedToken"
+  regex "last|∥|IssuedToken|~~>"
 prio:
   regex "!KU\( senc\(<'v1', 'ping'|Retry\("
 prio:
@@ -19,11 +19,12 @@ deprio:
 lemma ping_token_source [sources, heuristic={echo}]:
   "All s r m n token c k #i. Received(s,r,m,'ping',n,token,c,k)@i ==>
      (Ex #j. KU(token)@j & j < i)
-     | (Ex #j. IssuedToken(token)@j & j < i)"
+     | (Ex #j. IssuedToken(m,token)@j & j < i)"
 
 lemma pong_token_source [sources, reuse, heuristic={echo}]:
   "All s r t m n c #i. Sent(s,r,m,'pong',n,t,c)@i ==>
-     (Ex #j. IssuedToken(t)@j & j < i) | (Ex #j. KU(t)@j & j < i)"
+     (Ex #j. IssuedToken(m,t)@j & j < i) | (Ex #j. KU(t)@j & j < i)
+     | (Ex #j. Opened(m)@j & t = initialToken(m) & j < i)"
 
 // Fix the trace's role events before tracing each packet on the network.
 tactic: witness
@@ -70,7 +71,7 @@ lemma handshake_probe_recovery [heuristic={witness}, hide_lemma=pong_token_sourc
     & Admitted(a,b,app,src,c,k,epk,m)@j & UsedCookie(b,app,src,c,ck)@j
     & Accepted(a,b,app,src,c,k,epk,m)@i
     & s < h & h < g & g < j & j < i & not (a = b)
-    & RetriedProbe(m,t)@l & Sent('B','A',m,'ping',n,t,ct)@l
+    & t = initialToken(m) & RetriedProbe(m,t)@l & Sent('B','A',m,'ping',n,t,ct)@l
     & Received('B','A',m,'ping',n,t,ct,b2a(m))@r
     & Sent('A','B',m,'pong',nr,t,d)@r
     & Received('A','B',m,'pong',nr,t,d,a2b(m))@u
@@ -108,7 +109,7 @@ lemma handshake_idle_confirmation [heuristic={witness}, hide_lemma=pong_token_so
     & Admitted(a,b,app,src,c,k,epk,m)@j & UsedCookie(b,app,src,c,ck)@j
     & Accepted(a,b,app,src,c,k,epk,m)@i
     & s < h & h < g & g < j & j < i & not (a = b)
-    & InitialPong(m)@l & Sent('A','B',m,'pong',nr,t,d)@l & Received('A','B',m,'pong',nr,t,d,a2b(m))@r
+    & t = initialToken(m) & InitialPong(m)@l & Sent('A','B',m,'pong',nr,t,d)@l & Received('A','B',m,'pong',nr,t,d,a2b(m))@r
     & Confirmed(m,'pong')@r & i < l & l < r & not (Ex #z. RetriedProbe(m,t)@z)
     & not (Ex other #z. Allocated(other)@z & not (#z = #j))
     & not (Ex other #z. Opened(other)@z & not (#z = #i))
@@ -123,7 +124,7 @@ lemma receive_keys [reuse]:
 tactic: records
 presort: s
 prio:
-  regex "!KU\( (master|traffic640|slice0_32|slice32_64)\(|!KU\( ~p "
+  regex "!KU\( (master|traffic768|slice0_32|slice32_64|slice80_96)\(|!KU\( ~p "
 prio:
   regex "IssuedToken|∥|!KU\( senc\(<'v1'"
 prio:

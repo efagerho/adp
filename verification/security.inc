@@ -3,8 +3,8 @@ lemma kem_secret_source [reuse, heuristic={keys}]:
      (Ex #x. StaticLeak(p)@x & x < u)"
 
 lemma reference_protection [heuristic={keys}]:
-  "All a b app msg kr nr k #i #u. Started(a,b,app,msg)@i
-     & ReferenceKeys(msg,kr,nr)@i & K(k)@u & (k = kr | k = nr)
+  "All a b app msg kr nr kc k #i #u. Started(a,b,app,msg)@i
+     & InitialKeys(msg,kr,nr,kc)@i & K(k)@u & (k = kr | k = nr | k = kc)
      ==> (Ex #j. StaticLeak(b)@j & j < u)"
 
 lemma cookie_binding [reuse, heuristic={cookie}]:

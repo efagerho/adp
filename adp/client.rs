@@ -2,7 +2,7 @@ use crate::{
     crypto::{Identity, PublicKey},
     handshake::{COOKIE_EPOCH, Established, Initiator, Pending},
     session::{Incoming, Session, Timer},
-    wire::{AppId, Packet, SessionId},
+    wire::{self, AppId, Packet, SessionId},
 };
 use std::{
     io,
@@ -57,7 +57,7 @@ impl Client {
         app: AppId,
         data: &[u8],
     ) -> io::Result<Self> {
-        crate::wire::check_payload(data)?;
+        wire::check_payload(data)?;
         Self::open(remote, identity, server, app, Some(data)).await
     }
 
@@ -78,16 +78,13 @@ impl Client {
         socket.connect(remote).await?;
         let mut buf = vec![0; 65535];
         let initiator = Initiator::new(identity, server, app);
-        let Established {
-            session,
-            observed,
-            token,
-        } = time::timeout(SETUP, negotiate(&socket, &initiator, remote, &mut buf))
+        let established = time::timeout(SETUP, negotiate(&socket, initiator, remote, &mut buf))
             .await
             .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "ADP handshake timed out"))??;
+        let session = established.session;
         let confirmation = match first {
             Some(data) => session.data(data),
-            None => session.pong(&token),
+            None => session.pong(&established.token),
         };
         socket.send(&confirmation).await?;
         let sid = session.id();
@@ -96,7 +93,7 @@ impl Client {
         let driver = tokio::spawn(drive(socket, session, buf, requests, delivery));
         Ok(Self {
             sid,
-            observed,
+            observed: established.observed,
             outgoing,
             incoming,
             driver,
@@ -113,7 +110,7 @@ impl Client {
     }
 
     pub async fn send(&self, bytes: &[u8]) -> io::Result<()> {
-        crate::wire::check_payload(bytes)?;
+        wire::check_payload(bytes)?;
         let (result, completed) = oneshot::channel();
         self.outgoing
             .send(SendRequest {
@@ -136,9 +133,22 @@ impl Drop for Client {
     }
 }
 
+// Keep a single deadline even when unrelated datagrams keep the socket ready.
+async fn recv_until<'a>(
+    socket: &UdpSocket,
+    buf: &'a mut [u8],
+    deadline: Instant,
+) -> io::Result<Option<&'a [u8]>> {
+    tokio::select! {
+        biased;
+        _ = time::sleep_until(deadline) => Ok(None),
+        size = socket.recv(buf) => Ok(Some(&buf[..size?])),
+    }
+}
+
 async fn negotiate(
     socket: &UdpSocket,
-    initiator: &Initiator<'_>,
+    initiator: Initiator<'_>,
     remote: SocketAddr,
     buf: &mut [u8],
 ) -> io::Result<Established> {
@@ -149,17 +159,10 @@ async fn negotiate(
         let auth_deadline = Instant::now() + COOKIE_EPOCH;
         socket.send(&attempt.init).await?;
         let expires = auth_deadline.min(Instant::now() + wait);
-        while Instant::now() < expires {
-            let Ok(size) = time::timeout_at(expires, socket.recv(buf)).await else {
-                break;
-            };
-            let challenge = &buf[..size?];
+        while let Some(challenge) = recv_until(socket, buf, expires).await? {
             let Some(Packet::Challenge(packet)) = Packet::parse(challenge) else {
                 continue;
             };
-            if Instant::now() >= auth_deadline {
-                break;
-            }
             let Some(pending) = attempt.answer(packet) else {
                 continue;
             };
@@ -188,18 +191,15 @@ async fn confirm(
     while Instant::now() < deadline {
         socket.send(&pending.auth).await?;
         let retry = deadline.min(Instant::now() + wait);
-        while Instant::now() < retry {
-            let Ok(size) = time::timeout_at(retry, socket.recv(buf)).await else {
-                break;
-            };
-            let bytes = &buf[..size?];
-            if Instant::now() >= deadline {
+        while let Some(bytes) = recv_until(socket, buf, retry).await? {
+            let now = Instant::now();
+            if now >= deadline {
                 return Ok(None);
             }
             if bytes == challenge {
                 socket.send(&pending.auth).await?;
             } else if let Some(Packet::Ack(ack)) = Packet::parse(bytes)
-                && let Some(established) = pending.finish(ack, remote, Instant::now())
+                && let Some(established) = pending.finish(ack, remote, now)
             {
                 return Ok(Some(established));
             }

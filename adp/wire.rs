@@ -23,7 +23,6 @@ pub type AppId = [u8; 16];
 pub type SessionId = [u8; 16];
 pub(crate) type Cookie = [u8; 88];
 pub(crate) type Ciphertext = [u8; 1088];
-pub(crate) const REF_AAD_LEN: usize = 2 + 16 + 16 + 1088 + 78;
 
 pub(crate) const VERSION: u8 = 1;
 pub(crate) const INIT: u8 = 1;
@@ -64,6 +63,7 @@ pub(crate) enum Packet<'a> {
 
 pub(crate) struct Init<'a> {
     pub bytes: &'a [u8],
+    pub header: &'a [u8],
     pub hint: &'a [u8; 16],
     pub ct: &'a Ciphertext,
     pub encrypted_ref: &'a [u8; 32],
@@ -77,6 +77,7 @@ pub(crate) struct Challenge<'a> {
 
 pub(crate) struct Auth<'a> {
     pub bytes: &'a [u8],
+    pub header: &'a [u8],
     pub cookie: &'a Cookie,
     pub epk: &'a [u8; 800],
     pub proof: &'a [u8; 32],
@@ -86,7 +87,6 @@ pub(crate) struct Ack<'a> {
     pub header: &'a [u8],
     pub prefix: &'a [u8; 16],
     pub ct: &'a [u8; 768],
-    pub token: &'a [u8; 16],
     pub proof: &'a [u8; 32],
 }
 
@@ -97,55 +97,43 @@ pub(crate) struct Record<'a> {
     pub sealed: &'a [u8],
 }
 
-fn take<'a, const N: usize>(input: &mut &'a [u8]) -> Option<&'a [u8; N]> {
-    let (field, rest) = input.split_first_chunk()?;
-    *input = rest;
-    Some(field)
-}
-
 impl<'a> Packet<'a> {
     pub fn parse(bytes: &'a [u8]) -> Option<Self> {
-        let (&[VERSION, kind], mut body) = bytes.split_first_chunk::<2>()? else {
+        let &[VERSION, kind, ..] = bytes else {
             return None;
         };
+        // Check the datagram length before slicing at the specified wire offsets.
         Some(match (kind, bytes.len()) {
-            (INIT, 1232) => {
-                let hint = take(&mut body)?;
-                let _nonce = take::<16>(&mut body)?;
-                let ct = take(&mut body)?;
-                if take::<78>(&mut body)? != &[0; 78] {
-                    return None;
-                }
-                Self::Init(Init {
-                    bytes,
-                    hint,
-                    ct,
-                    encrypted_ref: take(&mut body)?,
-                })
-            }
+            (INIT, 1232) if bytes[1122..1200] == [0; 78] => Self::Init(Init {
+                bytes,
+                header: &bytes[..1200],
+                hint: bytes[2..18].try_into().ok()?,
+                ct: bytes[34..1122].try_into().ok()?,
+                encrypted_ref: bytes[1200..].try_into().ok()?,
+            }),
             (CHALLENGE, 1212) => Self::Challenge(Challenge {
-                cookie: take(&mut body)?,
+                cookie: bytes[2..90].try_into().ok()?,
                 header: &bytes[..90],
-                encrypted: body,
+                encrypted: &bytes[90..],
             }),
             (AUTH, 922) => Self::Auth(Auth {
                 bytes,
-                cookie: take(&mut body)?,
-                epk: take(&mut body)?,
-                proof: take(&mut body)?,
+                header: &bytes[..890],
+                cookie: bytes[2..90].try_into().ok()?,
+                epk: bytes[90..890].try_into().ok()?,
+                proof: bytes[890..].try_into().ok()?,
             }),
-            (ACK, 834) => Self::Ack(Ack {
-                header: &bytes[..802],
-                prefix: take(&mut body)?,
-                ct: take(&mut body)?,
-                token: take(&mut body)?,
-                proof: take(&mut body)?,
+            (ACK, 818) => Self::Ack(Ack {
+                header: &bytes[..786],
+                prefix: bytes[2..18].try_into().ok()?,
+                ct: bytes[18..786].try_into().ok()?,
+                proof: bytes[786..].try_into().ok()?,
             }),
             (DATA, 58..) | (PING | PONG, 74) => Self::Record(Record {
                 kind,
-                sid: take(&mut body)?,
+                sid: bytes[2..18].try_into().ok()?,
                 header: &bytes[..18],
-                sealed: body,
+                sealed: &bytes[18..],
             }),
             _ => return None,
         })

@@ -31,14 +31,16 @@ rule Honest_exchange:
       k = earlykey(~sa,sb,msg,cta,$src,nc,$app,a,b)
       c = ticket(ck,nc,$app,b,$src,a,k)
       cte = aenc(~se,pk(~e))
-      m = finalkey(k,~se,c,pk(~e),$app,a,b,~tok)
+      ha = authHash(c,pk(~e))
+      cm = client(k,ha,$app,a,b)
+      m = finalkey(k,~se,ha,cm,~pref,cte)
   in
   [ Request(x,y,bpk,ck,$app,n,sb), In($src), Fr(~sa), Fr(~pref),
-    Fr(~tail), Fr(~e), Fr(~se), Fr(~tok), Fr(~nr) ]
+    Fr(~tail), Fr(~e), Fr(~se), Fr(~nr) ]
   --[ HonestRun() ]->
   [ Out(nc), Out(box(ck,nc,$app,b,$src,a,k)),
     Out(challenge(sb,msg,c,cta,$src)), Out(pk(~e)),
-    Out(client(k,c,pk(~e),$app,a,b)), Out(cte), Out(~tok), Out(server(m)),
+    Out(cm), Out(cte), Out(server(m)),
     Out(sid(m)), Out(~nr), Out(seal(m,'data',~nr,'payload',a2b(m))) ]
 
 lemma init_reachable:

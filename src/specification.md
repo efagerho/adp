@@ -31,7 +31,7 @@ ADP version 1 (`0x01`) uses a fixed suite and carries no certificates. Peers MUS
 | Static KEM (Category 3) | ML-KEM-768 ([FIPS 203](https://csrc.nist.gov/pubs/fips/203/final)) | 1,184-byte public key, 1,088-byte ciphertext, 32-byte shared secret |
 | Ephemeral KEM (Category 1) | ML-KEM-512 ([FIPS 203](https://csrc.nist.gov/pubs/fips/203/final)) | 800-byte public key, 768-byte ciphertext, 32-byte shared secret |
 | Identity and transcript hash | SHA3-256 ([FIPS 202](https://csrc.nist.gov/pubs/fips/202/final)) | 32-byte digest |
-| Key derivation and MAC | KMAC256 ([SP 800-185](https://csrc.nist.gov/pubs/sp/800/185/final), [SP 800-108 Rev. 1, §4.4](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-108r1-upd1.pdf#page=19)) | 32, 56 or 80 output bytes per [derivation](#4-key-derivation) |
+| Key derivation and MAC | KMAC256 ([SP 800-185](https://csrc.nist.gov/pubs/sp/800/185/final), [SP 800-108 Rev. 1, §4.4](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-108r1-upd1.pdf#page=19)) | 32, 88 or 96 output bytes per [derivation](#4-key-derivation) |
 | Authenticated encryption (AEAD) | `AEAD_XChaCha20_Poly1305` ([draft-irtf-cfrg-xchacha-03, §2](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-xchacha-03#section-2)) | 32-byte key, 24-byte nonce, 16-byte tag |
 
 At startup B samples a cookie key `K_curr ← {0,1}²⁵⁶`. Every five seconds B erases any `K_prev`, sets `K_prev := K_curr` and samples a fresh `K_curr ← {0,1}²⁵⁶`. A [cookie](#cookie) expires at the second epoch boundary after issuance. These keys and the authenticated directory are independent of incoming attempts.
@@ -56,59 +56,59 @@ Request exactly `ℓ` bits from KMAC256 (default 256). Split each multi-field ou
 D(label, key, msg, ℓ = 256) := KMAC256(key, msg, ℓ, "ADP-" || label || 0x01)
 ```
 
-**Reference protection.** A encapsulates to `pk_B`. B decapsulates `ct_B` with `sk_B`. Both derive a 32-byte key and a 24-byte nonce in one call. A seals the reference once per attempt. `ZeroPad` is 78 zero bytes.
+**Reference protection.** A encapsulates to `pk_B`. B decapsulates `ct_B` with `sk_B`. Both derive the 32-byte reference key, 24-byte nonce and 32-byte challenge key in one call. A seals the reference once per attempt. `ZeroPad` is 78 zero bytes.
 
 ```text
-(ss_B, ct_B)       ← Encaps₇₆₈(pk_B)
-Nonce_A            ← {0,1}¹²⁸
-AAD_R              := 0x01 || 0x01 || Target_Hint || Nonce_A || ct_B || ZeroPad
-K_ref || Nonce_ref := D("reference", ss_B, ε, 448)
-INIT               := AAD_R || Seal(K_ref, Nonce_ref, AAD_R, Identity_Ref)
-K_ch               := D("challenge", ss_B, H(INIT))
+(ss_B, ct_B)               ← Encaps₇₆₈(pk_B)
+K_ref || Nonce_ref || K_ch := D("initial", ss_B, ε, 704)
+Nonce_A                    ← {0,1}¹²⁸
+AAD_R                      := 0x01 || 0x01 || Target_Hint || Nonce_A || ct_B || ZeroPad
+INIT                       := AAD_R || Seal(K_ref, Nonce_ref, AAD_R, Identity_Ref)
 ```
 
 **Stateless challenge.** B encapsulates to the unique `pk_A` selected by the reference. A opens [`CHALLENGE`](#challenge) before decapsulating `ct_A` with `sk_A`. `Observed_Addr` is the [canonical source address](#canon-addr) of `INIT`. B seals the authentication key `k` and the reference inside the [cookie](#cookie).
 
 ```text
-(ss_A, ct_A)  ← Encaps₇₆₈(pk_A)
-Nonce_C       ← {0,1}¹⁹²
-Fields        := ct_A || Observed_Addr
-T             := H(INIT || Fields || Nonce_C || App_ID || id_A || id_B)
-k             := D("auth", ss_A || ss_B, T)
-AAD_C         := App_ID || id_B || Observed_Addr
-Cookie        := Nonce_C || Seal(K_curr, Nonce_C, AAD_C, Identity_Ref || k)
-AAD_CH        := 0x01 || 0x02 || Cookie
-CHALLENGE     := AAD_CH || Seal(K_ch, Nonce_C, AAD_CH, Fields)
+(ss_A, ct_A)     ← Encaps₇₆₈(pk_A)
+Nonce_C          ← {0,1}¹⁹²
+Fields           := ct_A || Observed_Addr
+T                := H(INIT || Fields || Nonce_C || App_ID || id_A || id_B)
+k                := D("auth", ss_A || ss_B, T)
+AAD_C            := App_ID || id_B || Observed_Addr
+Cookie           := Nonce_C || Seal(K_curr, Nonce_C, AAD_C, Identity_Ref || k)
+CHALLENGE_Header := 0x01 || 0x02 || Cookie
+AAD_CH           := CHALLENGE_Header || INIT
+CHALLENGE        := CHALLENGE_Header || Seal(K_ch, Nonce_C, AAD_CH, Fields)
 ```
 
-The cookie and challenge use the same `Nonce_C` under independent keys. After sending `CHALLENGE`, B retains neither `k` nor the static KEM secrets. It recovers `k` from the returned cookie.
+Both peers construct `AAD_CH` locally from the 90-byte header and the complete `INIT`. B sends only the header and sealed fields. The cookie and challenge use the same `Nonce_C` under independent keys. After sending `CHALLENGE`, B retains neither `k` nor the static KEM secrets. It recovers `k` from the returned cookie.
 
-**Client authentication.** After opening `CHALLENGE`, A derives `k` and generates a fresh ML-KEM-512 key pair. The MAC covers the returned cookie and the entire 800-byte public key.
+**Client authentication.** After opening `CHALLENGE`, A derives `k` and generates a fresh ML-KEM-512 key pair. Each peer hashes the 890-byte `AUTH_Header` once and reuses `H_auth` in the final transcript.
 
 ```text
 (epk_A, esk_A) ← KeyGen₅₁₂()
 AUTH_Header    := 0x01 || 0x03 || Cookie || epk_A
-Client_MAC     := D("client", k, AUTH_Header || App_ID || id_A || id_B)
+H_auth         := H(AUTH_Header)
+Client_MAC     := D("client", k, H_auth || App_ID || id_A || id_B)
 AUTH           := AUTH_Header || Client_MAC
 ```
 
-**Ephemeral exchange.** After verifying `AUTH`, B encapsulates once to `epk_A` and samples a [confirmation token](#confirmation). A recovers `ss_E := Decaps₅₁₂(esk_A, ct_E)` from `ACK`.
+**Ephemeral exchange.** After verifying `AUTH`, B encapsulates once to `epk_A`. A recovers `ss_E := Decaps₅₁₂(esk_A, ct_E)` from `ACK`.
 
 ```text
 (ss_E, ct_E)  ← Encaps₅₁₂(epk_A)
-Token         ← {0,1}¹²⁸
 Cookie_Prefix := Cookie[0..16]
-ACK_Header    := 0x01 || 0x04 || Cookie_Prefix || ct_E || Token
+ACK_Header    := 0x01 || 0x04 || Cookie_Prefix || ct_E
 ```
 
-**Session keys and server authentication.** The final transcript hash covers the complete `AUTH` and the first 802 bytes of `ACK`. Both peers derive two 32-byte traffic keys and a 16-byte `SID` in one call.
+**Session keys and server authentication.** The final hash binds `H_auth`, `Client_MAC` and the 786-byte `ACK_Header`. Both peers derive two 32-byte traffic keys, a 16-byte `SID` and a 16-byte initial [confirmation token](#confirmation) in one call.
 
 ```text
-T_final               := H(AUTH || ACK_Header)
-master                := D("master", k || ss_E, T_final)
-K_A2B || K_B2A || SID := D("traffic", master, ε, 640)
-Server_MAC            := D("server", master, T_final || SID)
-ACK                   := ACK_Header || Server_MAC
+T_final                        := H(H_auth || Client_MAC || ACK_Header)
+master                         := D("master", k || ss_E, T_final)
+K_A2B || K_B2A || SID || Token := D("traffic", master, ε, 768)
+Server_MAC                     := D("server", master, T_final || SID)
+ACK                            := ACK_Header || Server_MAC
 ```
 
 Erase transient secrets after their last use, including on failure or timeout. A retains `esk_A` only until it verifies `ACK` or abandons the attempt. B erases `ss_E` after deriving `master`. [Retries](#retries) reuse packet bytes.
@@ -124,7 +124,7 @@ Erase transient secrets after their last use, including on failure or timeout. A
 | A | `id_B` | B’s expected endpoint, checked on `ACK` | `K_A2B` | `K_B2A` |
 | B | `id_A` | A’s source endpoint, verified on `AUTH` | `K_B2A` | `K_A2B` |
 
-<a id="confirmation"></a>**Key confirmation (flight five).** After verifying `ACK`, A immediately sends [`DATA`](#data) or, if idle, a [`PONG`](#pong) echoing `Token`. B activates the pending session on the first valid `DATA` or matching `PONG` from the verified endpoint. For `DATA`, B delivers that same packet’s plaintext, even if empty. Until confirmation B sends no application data. The [initial keep-alive](#8-keep-alive) bounds the wait.
+<a id="confirmation"></a>**Key confirmation (flight five).** After verifying `ACK`, A immediately sends [`DATA`](#data) or, if idle, a [`PONG`](#pong) carrying the derived `Token`. B activates the pending session on the first valid `DATA` or matching `PONG` from the verified endpoint. For `DATA`, B delivers that same packet’s plaintext, even if empty. Until confirmation B sends no application data. The [initial keep-alive](#8-keep-alive) bounds the wait.
 
 ## 6. Packet Wire Formats and Byte Layouts
 
@@ -142,7 +142,7 @@ A sends its encrypted reference and pads `INIT` with 78 zero bytes to cover the 
 
 <a id="cookie"></a>B returns an 88-byte address-bound cookie and challenges A’s registered key. The cookie contains a 24-byte nonce, 48 encrypted bytes and a 16-byte tag. B retains no request state.
 
-<a id="observed-addr"></a>A checks the source endpoint and opens the encrypted fields with `K_ch` and `Nonce_C`. The key binds the complete `INIT`. A takes `Observed_Addr` from the authenticated plaintext.
+<a id="observed-addr"></a>A checks the source endpoint and opens the encrypted fields with `K_ch` and `Nonce_C`. The associated data binds the complete `INIT`. A takes `Observed_Addr` from the authenticated plaintext.
 
 <div id="auth"></div>
 
@@ -152,7 +152,7 @@ A returns the cookie verbatim. B reconstructs `AAD_C` using the source of `AUTH`
 
 <div id="ack"></div>
 
-[![ACK from B to A, 834 bytes. Cookie_Prefix, ct_E, Token and Server_MAC.](packet-layouts/ack.svg)](packet-layouts/ack.svg)
+[![ACK from B to A, 818 bytes. Cookie_Prefix, ct_E and Server_MAC.](packet-layouts/ack.svg)](packet-layouts/ack.svg)
 
 <a id="cookie-prefix"></a>B returns the 768-byte ephemeral ciphertext and authenticates the transcript. A matches the source endpoint and 16-byte cookie prefix to its attempt, decapsulates `ct_E`, derives the session keys and verifies `Server_MAC`. Only then does A accept B and send [key confirmation](#confirmation).
 
@@ -178,7 +178,7 @@ A may send `DATA` after verifying `ACK`. B may send it after [key confirmation](
 
 [![Bidirectional PONG packet, 74 bytes. Fields in wire order: Version, Type, SID, Nonce, Ciphertext, Tag.](packet-layouts/pong.svg)](packet-layouts/pong.svg)
 
-`PONG` (`0x07`) echoes the `Token` from `ACK` or a valid `PING` on the same `SID`, sealed in the reverse direction.
+`PONG` (`0x07`) carries the derived `Token` for idle [confirmation](#confirmation) or echoes the token from a valid `PING` on the same `SID`.
 
 ## 7. Fire-and-Forget Data Transport and Session Lifecycle
 
@@ -194,7 +194,7 @@ Pending sessions accept only [key confirmation](#confirmation). On active sessio
 
 ## 8. Keep-alive
 
-**Initial confirmation.** The token in `ACK` starts B’s first probe round. A valid [confirmation](#confirmation) completes it. If still pending 15 seconds after the first `ACK`, B sends a [`PING`](#ping) with the same token. A answers with `PONG`. B retires an unconfirmed session 30 seconds after the first `ACK`. Neither peer retransmits application data.
+**Initial confirmation.** B starts its first probe round with the [derived token](#4-key-derivation) when it sends `ACK`. A valid [confirmation](#confirmation) completes it. If still pending 15 seconds after the first `ACK`, B sends a [`PING`](#ping) with the same token. A answers with `PONG`. B retires an unconfirmed session 30 seconds after the first `ACK`. Neither peer retransmits application data.
 
 **Regular rounds.** Each peer starts a round every 30 seconds, measured from `ACK` verification at A and key confirmation at B. It sends a `PING` carrying a fresh `Token ← {0,1}¹²⁸`. The receiver echoes the token in [`PONG`](#pong). After 15 seconds without a matching reply, the sender retries once with the same token and a fresh nonce.
 
@@ -206,8 +206,8 @@ A round fails if no `PONG` matches the outstanding token and `SID` within 30 sec
 - <a id="forward-secrecy"></a>**Post-quantum traffic forward secrecy.** For a passively recorded honest exchange, later disclosure of both static private keys exposes `k`. Recovering the traffic keys still requires `ss_E`. Once the peers erase the ephemeral secrets, this protection relies on ML-KEM-512 ([NIST Category 1](https://www.rfc-editor.org/rfc/rfc9936.html#appendix-B)).
 - **Initiator identity privacy.** A’s reference remains hidden from a passive observer who lacks both `sk_B` and the corresponding cookie key. Network metadata can still identify A.
 - <a id="return-routability"></a>**Return routability.** The cookie binds `INIT` and `AUTH` to the same observed source IP and UDP port for five to ten seconds. This assumes an off-path adversary cannot observe the challenge.
-- **Amplification.** The 1,212-byte `CHALLENGE` is smaller than the 1,232-byte `INIT`. The 834-byte `ACK` is smaller than the 922-byte `AUTH`.
-- **Session binding.** The key schedule binds both identities, `App_ID`, the encrypted reference, all three KEM ciphertexts, the ephemeral public key, cookie, observed endpoint and token. Directional keys separate traffic. Only flight five and subsequent packets carry `SID`.
+- **Amplification.** The 1,212-byte `CHALLENGE` is smaller than the 1,232-byte `INIT`. The 818-byte `ACK` is smaller than the 922-byte `AUTH`.
+- **Session binding.** The key schedule binds both identities, `App_ID`, the encrypted reference, all three KEM ciphertexts, the ephemeral public key, cookie and observed endpoint. Directional keys separate traffic. Only flight five and subsequent packets carry `SID`.
 - **Address reporting.** `CHALLENGE` authenticates B’s view of A’s NAT mapping. A can detect an unexpected relay address if it knows its expected mapping.
 
 ## 10. Standard Security Properties Not Satisfied
@@ -227,7 +227,7 @@ Yes. On flight three B verifies both the address-bound cookie and `Client_MAC` b
 
 ### Why use ML-KEM-512 for the ephemeral key?
 
-The two static keys use ML-KEM-768. With ML-KEM-512, A’s [ephemeral public key](#auth) fits in flight three (`AUTH`, 122 + 800 = 922 bytes) and B’s [ciphertext](#ack) fits in flight four (`ACK`, 66 + 768 = 834 bytes). Flight five carries only a [standard record](#data). At the IPv6 minimum MTU the application has the full `1,232 − (2 + 16 + 24 + 16) = 1,174` bytes after the header, session identifier, nonce and tag.
+The two static keys use ML-KEM-768. With ML-KEM-512, A’s [ephemeral public key](#auth) fits in flight three (`AUTH`, 122 + 800 = 922 bytes) and B’s [ciphertext](#ack) fits in flight four (`ACK`, 50 + 768 = 818 bytes). Flight five carries only a [standard record](#data). At the IPv6 minimum MTU the application has the full `1,232 − (2 + 16 + 24 + 16) = 1,174` bytes after the header, session identifier, nonce and tag.
 
 An ML-KEM-768 ephemeral public key would push `AUTH` to 1,306 bytes. Reversing the exchange would put B’s ephemeral public key in `ACK` and force A to send a 1,088-byte ciphertext in flight five, leaving just 86 application bytes. Using ML-KEM-512 makes [forward secrecy](#forward-secrecy) depend on a Category 1 KEM.
 
@@ -237,7 +237,7 @@ A seven-flight proposal adds a [stateless address check](https://www.rfc-editor.
 
 1. **Flights 1–2.** A pads `INIT` to cover the reply. B returns its epoch public key and a cookie authenticating the source IP and port, application, target, nonce and epoch public key. B computes one MAC per request.
 2. **Flights 3–4.** A returns the cookie with `ct_B` and its encrypted reference. B checks the cookie before any per-client KEM operation, then sends `ct_A` and the authentication cookie.
-3. **Flights 5–6.** A replaces the 800-byte public key in `AUTH` with a 1,088-byte encapsulation to B’s epoch key. The client MAC covers this ciphertext, bringing `AUTH` to 1,210 bytes. B verifies the cookie and client MAC before decapsulation or allocation. Both peers derive traffic keys from the static and ephemeral secrets and the full transcript. B confirms the exchange in a 66-byte `ACK`.
+3. **Flights 5–6.** A replaces the 800-byte public key in `AUTH` with a 1,088-byte encapsulation to B’s epoch key. The client MAC covers this ciphertext, bringing `AUTH` to 1,210 bytes. B verifies the cookie and client MAC before decapsulation or allocation. Both peers derive traffic keys from the static and ephemeral secrets and the full transcript. B confirms the exchange in a 50-byte `ACK`.
 4. **Flight 7.** A sends a full `DATA` datagram or an idle `PONG`.
 
 This would defer both static KEM operations until address verification and use a Category 3 KEM for forward secrecy. Reachable senders could still trigger KEM work. Sessions in one epoch share B’s ephemeral key, so forward secrecy depends on B erasing that key after the overlap with the next epoch. This proposal has yet to be verified.

@@ -20,14 +20,14 @@ fn kmac_matches_openssl_at_each_output_length() {
         assert_eq!(STANDARD.encode(output.as_slice()), expected);
     }
 
-    check::<32>(b"challenge", "KFGaJXY7HoZ0S/yzWyHZ1ss34bFFN+XhynJ1zW2q3sY=");
-    check::<56>(
-        b"reference",
-        "aAEthklhxz75hYt1MGQfdpnc+sy6tBnt5wZ9Y5bPqTWrrHfEE3yV+IVEteWQTyvdyTfpxvSo8Bo=",
+    check::<32>(b"auth", "bGxg749c+E7JCr3JEallYtAtSn5zwe6ejOY7U+VVfe8=");
+    check::<88>(
+        b"initial",
+        "vE4wAcxB3+e6JpSlYlOkn9TXg63UwOKZ7o8+XVnSxJOlt5z+hg3J1r+pOI3ZEaFPo0tsXYN4DPHHrgtwhqeMPTcL0gpgvJ8gyxOWcnvTKZLBTLWFMUizDA==",
     );
-    check::<80>(
+    check::<96>(
         b"traffic",
-        "VyVFUdDEqBmiU/c7UCKlWHoRX+L9LFCUqojKI9FdFmvD0iS1jeuszRE99BoWbJnMGlXITcmm7ai1ERkl1kAjQF7djAb6Y24xVRPwmwFoPaQ=",
+        "WoeBTQMq+dX+GEeUn9Wx6YMnDKaCInxD6+uLfiPsx7SLvLLwfOoqB7JWJ+JeEgiXSU1qmQVZukono/0za+R7wh9+d4tW3AOXx1XJe0cC/TtMtB9kyYyOhXK1PAbSR8/v",
     );
 }
 
@@ -79,7 +79,12 @@ fn flip(bytes: &[u8], at: usize) -> Vec<u8> {
 fn check_length(bytes: &[u8], len: usize) {
     assert_eq!(bytes.len(), len);
     assert!(len <= 1232);
-    assert!(Packet::parse(&bytes[..len - 1]).is_none());
+    for end in 0..len {
+        assert!(
+            Packet::parse(&bytes[..end]).is_none(),
+            "accepted {end} of {len} bytes"
+        );
+    }
     assert!(Packet::parse(&[bytes, &[0]].concat()).is_none());
     assert!(Packet::parse(&flip(bytes, 0)).is_none());
 }
@@ -138,7 +143,8 @@ fn no_state_until_both_checks_pass() {
         .acknowledge(auth_packet(&pending.auth), src, now)
         .unwrap()
         .to_vec();
-    check_length(&ack, 834);
+    check_length(&ack, 818);
+    assert!(Packet::parse(&[&ack[..786], &[0; 16], &ack[786..]].concat()).is_none());
     assert_eq!(&ack[2..18], &pending.auth[2..18]);
     assert_eq!(b.state_counts(), (1, 0, 1));
     assert_eq!(
@@ -149,7 +155,7 @@ fn no_state_until_both_checks_pass() {
         b.acknowledge(auth_packet(&flip(&pending.auth, 137)), src, now)
             .is_none()
     );
-    for off in [2, 17, 18, 785, 786, 801, 802, 833] {
+    for off in [2, 17, 18, 785, 786, 817] {
         assert!(
             pending
                 .finish(ack_packet(&flip(&ack, off)), addr(9000), now)
@@ -329,7 +335,7 @@ fn unanswered_ack_probe_retires_after_one_round() {
 }
 
 #[test]
-fn only_data_or_the_ack_token_can_confirm_a_pending_session() {
+fn only_data_or_the_derived_token_can_confirm_a_pending_session() {
     let now = Instant::now();
     let later = |s| now + Duration::from_secs(s);
     let (mut client, mut server) = session_pair(now);
@@ -522,53 +528,51 @@ fn initiator_matches_wire_equations() {
     assert_eq!(&init[1122..1200], &[0; 78]);
     let ct_b: &wire::Ciphertext = init[34..1122].try_into().unwrap();
     let sb = b.key.decapsulate(ct_b.into());
-    let mut reference = [0; 56];
-    Kmac::v256(&sb, b"ADP-reference\x01").finalize(&mut reference);
-    let kr = Secret::new(reference[..32].try_into().unwrap());
-    let nr = reference[32..].try_into().unwrap();
+    let mut initial = [0; 88];
+    Kmac::v256(&sb, b"ADP-initial\x01").finalize(&mut initial);
+    let kr = Secret::new(initial[..32].try_into().unwrap());
+    let nr = initial[32..56].try_into().unwrap();
+    let kc = Secret::new(initial[56..].try_into().unwrap());
     let r = open_with_nonce(&kr, nr, &init[..1200], &init[1200..]).unwrap();
     assert_eq!(r, &id_a[..16]);
     let (ct_a, sa) = a.public_key().key.encapsulate();
     let src = wire::address(addr(4040));
     let cookie = [3; 88];
-    let nc = &cookie[..24];
+    let nc: &[u8; 24] = cookie[..24].try_into().unwrap();
     let t = hash(&[init, &ct_a, &src, nc, &APP, id_a, id_b]);
     let early = mac::<32>(&[sa.as_slice(), sb.as_slice()].concat(), b"auth", &[&t]);
-    let kc = mac(&sb, b"challenge", &[&hash(&[init])]);
     let mut challenge = wire::packet(wire::CHALLENGE, &[&cookie]);
     let plain = [ct_a.as_slice(), &src].concat();
-    challenge.extend(seal_with_nonce(
-        &kc,
-        nc.try_into().unwrap(),
-        &challenge,
-        &plain,
-    ));
+    let aad = [challenge.as_slice(), init.as_slice()].concat();
+    // Keep the key and header fixed, omitting or changing only the local INIT.
+    for wrong in [challenge.clone(), flip(&aad, aad.len() - 1)] {
+        let mut bad = challenge.clone();
+        bad.extend(seal_with_nonce(&kc, nc, &wrong, &plain));
+        assert!(attempt.answer(challenge_packet(&bad)).is_none());
+    }
+    challenge.extend(seal_with_nonce(&kc, nc, &aad, &plain));
     let pending = attempt.answer(challenge_packet(&challenge)).unwrap();
+    let h_auth = hash(&[&pending.auth[..890]]);
     assert_eq!(
         &pending.auth[890..],
-        mac::<32>(
-            early.as_ref(),
-            b"client",
-            &[&pending.auth[..890], &APP, id_a, id_b]
-        )
-        .as_ref()
+        mac::<32>(early.as_ref(), b"client", &[&h_auth, &APP, id_a, id_b]).as_ref()
     );
     use ml_kem::{EncapsulationKey512, TryKeyInit};
     let epk = EncapsulationKey512::new_from_slice(&pending.auth[90..890]).unwrap();
     let (ct_e, ss_e) = epk.encapsulate();
-    let token = [7; 16];
-    let mut ack = wire::packet(wire::ACK, &[&cookie[..16], &ct_e, &token]);
-    let t_final = hash(&[&pending.auth, &ack]);
+    let mut ack = wire::packet(wire::ACK, &[&cookie[..16], &ct_e]);
+    let t_final = hash(&[&h_auth, &pending.auth[890..], &ack]);
     let master = mac::<32>(
         &[early.as_slice(), ss_e.as_slice()].concat(),
         b"master",
         &[&t_final],
     );
-    let mut traffic = [0; 80];
+    let mut traffic = [0; 96];
     Kmac::v256(master.as_ref(), b"ADP-traffic\x01").finalize(&mut traffic);
     let tx = Secret::new(traffic[..32].try_into().unwrap());
     let rx = Secret::new(traffic[32..64].try_into().unwrap());
-    let sid = &traffic[64..];
+    let sid = &traffic[64..80];
+    let token = &traffic[80..];
     let tag = mac::<32>(master.as_ref(), b"server", &[&t_final, sid]);
     ack.extend_from_slice(tag.as_ref());
     let ready = pending
@@ -578,8 +582,10 @@ fn initiator_matches_wire_equations() {
     assert_eq!(ready.session.id(), sid);
     let first = ready.session.data(b"test");
     assert_eq!(open(&tx, &first[..18], &first[18..]).unwrap(), b"test");
-    let mut record = wire::packet(wire::DATA, &[sid]);
-    record.extend(crate::crypto::seal(&rx, &record, b"reply"));
+    let header = wire::packet(wire::DATA, &[sid]);
+    let nonce = [7; 24];
+    let sealed = seal_with_nonce(&rx, &nonce, &header, b"reply");
+    let record = wire::packet(wire::DATA, &[sid, &nonce, &sealed]);
     let mut session = ready.session;
     assert!(
         matches!(receive(&mut session, addr(5050), &record, Instant::now()),

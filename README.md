@@ -27,7 +27,7 @@ The demo uses trusted public-key files in place of on-chain vote-account binding
 
 `INIT` encrypts the client’s identity reference. The server sends a stateless `CHALLENGE` and verifies the returned cookie, client MAC and ephemeral public key in `AUTH` before allocating a pending session. The two static keys use ML-KEM-768. The fresh ML-KEM-512 public key travels in `AUTH` and its ciphertext in `ACK`, leaving the full fifth datagram available for `DATA`.
 
-`Client::connect_with_data` sends the first application datagram as flight five, immediately after verifying `ACK`. The CLI uses this path. For an idle connection, `Client::connect` confirms with a `PONG` carrying the ACK token. Both return a persistent client with `send` and `recv`. A Tokio task answers keep-alives while the application is idle. After expiry or a local endpoint change, drop the client and connect again.
+`Client::connect_with_data` sends the first application datagram as flight five, immediately after verifying `ACK`. The CLI uses this path. For an idle connection, `Client::connect` confirms with a `PONG` carrying the token derived alongside the traffic keys. Both return a persistent client with `send` and `recv`. A Tokio task answers keep-alives while the application is idle. After expiry or a local endpoint change, drop the client and connect again.
 
 `Server::bind` takes the local address, server identity, application ID and an iterator of trusted `PublicKey` values. The server dispatches datagrams by session ID.
 

@@ -1,12 +1,13 @@
 builtins: asymmetric-encryption, symmetric-encryption, hashing
 #include "traffic.inc"
-functions: target16/2, ref16/1, reference448/1, slice32_56/1, kc/2,
-           early/3, client/6, server/1, master/3
+functions: target16/2, ref16/1, initial704/1, slice32_56/1, slice56_88/1,
+           early/3, client/5, server/1, master/3
 
-// One 448-bit KMAC output under "ADP-reference" || 0x01.
+// One 704-bit KMAC output under "ADP-initial" || 0x01.
 macros:
-  kr(sb) = slice0_32(reference448(sb)),
-  nr(sb) = slice32_56(reference448(sb))
+  kr(sb) = slice0_32(initial704(sb)),
+  nr(sb) = slice32_56(initial704(sb)),
+  kc(sb) = slice56_88(initial704(sb))
 
 // Constant packet tags include the version. The fixed zero padding is
 // implicit in head. The public nonce nc is <Cookie_Prefix,tail>.
@@ -17,12 +18,10 @@ macros:
   earlykey(sa,sb,msg,cta,src,nc,app,a,b) = early(sa,sb,h(<msg,cta,src,nc,app,a,b>)),
   box(ck,nc,app,b,src,a,k) = senc(<ref16(a),k>,<'cookie',ck,nc,app,b,src>),
   ticket(ck,nc,app,b,src,a,k) = <nc,box(ck,nc,app,b,src,a,k)>,
-  challenge(sb,msg,c,cta,src) = senc(<cta,src>,<'challenge',kc(sb,h(msg)),c>),
-  auth(k,c,epk,app,a,b) = <'auth',c,epk,client(k,c,epk,app,a,b)>,
-  finalkey(k,se,c,epk,app,a,b,t) = master(k,se,h(<c,epk,app,a,b,t>)),
-  ack(m,pref,cte,t) = <'ack',pref,cte,t,server(m)>
+  challenge(sb,msg,c,cta,src) = senc(<cta,src>,<kc(sb),'challenge',c,msg>),
+  authHash(c,epk) = h(<'auth',c,epk>),
+  finalkey(k,se,ha,cm,pref,cte) = master(k,se,h(<ha,cm,'ack',pref,cte>)),
+  ack(m,pref,cte) = <'ack',pref,cte,server(m)>
 
-// Factor repeated terms out of finalkey. Given k, the cookie, epk,
-// app and identities fix the entire AUTH including the MAC. The cookie
-// fixes the ACK prefix, and se and epk fix the encapsulation. The token
-// completes the ACK header. The master fixes the final hash and SID.
+// The cookie carries the challenge nonce. The complete INIT is local
+// associated data. The master fixes the final hash and SID for server(m).

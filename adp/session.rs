@@ -1,5 +1,5 @@
 use crate::{
-    crypto::{Secret, open, random, seal},
+    crypto::{Secret, open, random, seal_with_nonce},
     wire::{self, DATA, PING, PONG, Record, SessionId},
 };
 use std::{net::SocketAddr, time::Duration};
@@ -25,6 +25,7 @@ struct Probe {
     round: Round,
 }
 
+#[derive(Clone, Copy)]
 enum Round {
     Confirmation,
     Regular,
@@ -82,33 +83,35 @@ impl Session {
     }
 
     pub(crate) fn await_confirmation(&mut self, token: [u8; 16]) {
+        self.start_probe(Round::Confirmation, token);
+    }
+
+    fn start_probe(&mut self, round: Round, token: [u8; 16]) {
         self.probe = Some(Probe {
             token,
             retry_at: Some(self.next_ping - RETRY),
-            round: Round::Confirmation,
+            round,
         });
     }
 
+    fn round(&self) -> Option<Round> {
+        self.probe.as_ref().map(|p| p.round)
+    }
+
     pub(crate) fn confirmed(&self) -> bool {
-        !self
-            .probe
-            .as_ref()
-            .is_some_and(|p| matches!(p.round, Round::Confirmation))
+        !matches!(self.round(), Some(Round::Confirmation))
     }
 
     fn record(&self, kind: u8, plaintext: &[u8]) -> Vec<u8> {
-        let mut header = wire::packet(kind, &[&self.id]);
-        let sealed = seal(&self.tx, &header, plaintext);
-        header.extend(sealed);
-        header
+        let header = wire::packet(kind, &[&self.id]);
+        let nonce = random();
+        let sealed = seal_with_nonce(&self.tx, &nonce, &header, plaintext);
+        [header.as_slice(), &nonce, &sealed].concat()
     }
 
     pub(crate) fn expired(&self, now: Instant) -> bool {
         now >= self.next_ping
-            && self
-                .probe
-                .as_ref()
-                .is_some_and(|p| !matches!(p.round, Round::Regular))
+            && matches!(self.round(), Some(Round::Confirmation | Round::AfterMiss))
     }
 
     pub(crate) fn deadline(&self) -> Instant {
@@ -148,29 +151,20 @@ impl Session {
         delivery
     }
 
-    fn start_probe(&mut self, now: Instant) -> Vec<u8> {
-        let token = random();
-        let round = if self.probe.is_some() {
-            Round::AfterMiss
-        } else {
-            Round::Regular
-        };
-        self.probe = Some(Probe {
-            token,
-            retry_at: Some(now + RETRY),
-            round,
-        });
-        self.next_ping = now + PERIOD;
-        self.record(PING, &token)
-    }
-
     pub(crate) fn tick(&mut self, now: Instant) -> Timer {
         if self.expired(now) {
             return Timer::Retire;
         }
         if now >= self.next_ping {
-            // A probe still outstanding at the round boundary means one miss.
-            return Timer::Send(self.start_probe(now));
+            let round = if self.probe.is_some() {
+                Round::AfterMiss
+            } else {
+                Round::Regular
+            };
+            let token = random();
+            self.next_ping = now + PERIOD;
+            self.start_probe(round, token);
+            return Timer::Send(self.record(PING, &token));
         }
         if let Some(probe) = &mut self.probe
             && probe.retry_at.is_some_and(|retry| now >= retry)

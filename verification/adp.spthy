@@ -29,8 +29,8 @@ lemma late_static_disclosure:
     & not (Ex who key #z. CookieLeak(who,key)@z)"
 
 lemma reference_key_used_once:
-  "All msg k nr msg2 nr2 #i #j.
-     ReferenceKeys(msg,k,nr)@i & ReferenceKeys(msg2,k,nr2)@j ==> #i = #j"
+  "All msg k nr kc msg2 nr2 kc2 #i #j.
+     InitialKeys(msg,k,nr,kc)@i & InitialKeys(msg2,k,nr2,kc2)@j ==> #i = #j"
 
 lemma accepted_once:
   "All a b app src c k epk m m2 #i #j. Accepted(a,b,app,src,c,k,epk,m)@i
@@ -72,8 +72,8 @@ lemma late_cookie_disclosure:
 
 lemma reference_disclosure:
   exists-trace
-  "Ex a b app msg kr nr #s #x #y. Started(a,b,app,msg)@s & ReferenceKeys(msg,kr,nr)@s
-    & StaticLeak(b)@x & K(<kr,nr>)@y & s < x & x < y & not (a = b)
+  "Ex a b app msg kr nr kc #s #x #y. Started(a,b,app,msg)@s & InitialKeys(msg,kr,nr,kc)@s
+    & StaticLeak(b)@x & K(<kr,nr,kc>)@y & s < x & x < y & not (a = b)
     & not (Ex who #j. StaticLeak(who)@j & not (#j = #x))
     & not (Ex who key #j. CookieLeak(who,key)@j)"
 
@@ -121,7 +121,7 @@ lemma initiator_accepted_secrecy [hide_lemma=master_source,
     hide_lemma=responder_agreement, hide_lemma=challenge_transcript, hide_lemma=cookie_binding,
     hide_lemma=initiator_early_secret, hide_lemma=early_secret_source]:
   "All a b app src c k epk m t #i #u. Accepted(a,b,app,src,c,k,epk,m)@i
-     & K(t)@u & (t = m | t = traffic640(m) | t = a2b(m) | t = b2a(m)) ==>
+     & K(t)@u & (t = m | t = traffic768(m) | t = a2b(m) | t = b2a(m) | t = initialToken(m)) ==>
        (Ex #x. StaticLeak(b)@x & x < i)
        | (Ex ck #h #x. Issued(a,b,app,src,c,k,ck)@h
             & CookieLeak(b,ck)@x & x < i)"

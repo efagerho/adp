@@ -88,13 +88,6 @@ pub(crate) fn mac<const N: usize>(key: &[u8], purpose: &[u8], fields: &[&[u8]]) 
     out
 }
 
-/// Encode a session record as nonce || ciphertext || tag.
-pub(crate) fn seal(key: &Secret, aad: &[u8], msg: &[u8]) -> Vec<u8> {
-    let nonce = random();
-    let encrypted = seal_with_nonce(key, &nonce, aad, msg);
-    [nonce.as_slice(), &encrypted].concat()
-}
-
 pub(crate) fn open(key: &Secret, aad: &[u8], sealed: &[u8]) -> Option<Vec<u8>> {
     let (nonce, msg) = sealed.split_first_chunk::<24>()?;
     open_with_nonce(key, nonce, aad, msg)

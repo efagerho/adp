@@ -9,7 +9,7 @@ prio:
 prio:
   regex "IssuedToken|!KU\( ~(sa|sb|se|ck|sk|b|a|p)( |\.)"
 prio:
-  regex "!KU\( (master|traffic640|reference448|slice0_32|slice32_64|slice32_56|client|server|early|kc)\("
+  regex "!KU\( (master|traffic768|initial704|slice0_32|slice32_64|slice32_56|slice56_88|slice80_96|client|server|early)\("
 prio:
   regex "WaitAck|WaitChallenge|!Directory|!Epoch|!Session|InitialReply|Pending"
 prio:
@@ -59,7 +59,7 @@ rule Initiator_INIT:
   in
   [ !Identity(~a), !Directory(bpk), In(<$app,$dst>), Fr(~n), Fr(~sb) ]
   --[ Started(a,b,$app,msg), Encapsulated(b,~sb),
-      ReferenceKeys(msg,kr(~sb),nr(~sb)), Sealed(kr(~sb),nr(~sb)) ]->
+      InitialKeys(msg,kr(~sb),nr(~sb),kc(~sb)), Sealed(kr(~sb),nr(~sb)) ]->
   [ WaitChallenge(~a,bpk,$app,$dst,msg,~sb), Out(msg) ]
 
 // No per-request output facts other than the datagram itself.
@@ -76,7 +76,7 @@ rule Responder_CHALLENGE:
   [ !Epoch(~b,~ck), !Directory(apk), In(<$src,$dst>), In(msg),
     Fr(~sa), Fr(~pref), Fr(~tail) ]
   --[ Issued(a,b,$app,$src,c,k,~ck), Challenged(msg,c), Encapsulated(a,~sa),
-      Sealed(~ck,nc), Sealed(kc(sb,h(msg)),nc) ]->
+      Sealed(~ck,nc), Sealed(kc(sb),nc) ]->
   [ Out(<$dst,'challenge',c,reply>) ]
 
 // A fresh ML-KEM-512 key is authenticated by the two static KEMs.
@@ -92,7 +92,7 @@ rule Initiator_AUTH:
   in
   [ WaitChallenge(~a,bpk,app,dst,msg,~sb), In(<dst,'challenge',c,reply>), Fr(~e) ]
   --[ SentAuth(a,b,app,$obs,c,k,pk(~e)), AnsweredChallenge(msg,c), Ephemeral(pk(~e)) ]->
-  [ WaitAck(a,b,app,dst,$obs,c,k,~e), Out(<pk(~e),client(k,c,pk(~e),app,a,b)>) ]
+  [ WaitAck(a,b,app,dst,$obs,c,k,~e), Out(<pk(~e),client(k,authHash(c,pk(~e)),app,a,b)>) ]
 
 // B opens the cookie and checks the client MAC in the only
 // transition that allocates state. A retry reuses this encapsulation.
@@ -100,18 +100,20 @@ rule Responder_ACK:
   let a = h(apk)
       b = h(pk(~b))
       c = ticket(~ck,<pref,tail>,$app,b,$src,a,k)
-      request = auth(k,c,epk,$app,a,b)
+      ha = authHash(c,epk)
+      cm = client(k,ha,$app,a,b)
+      request = <'auth',c,epk,cm>
       cte = aenc(~se,epk)
-      m = finalkey(k,~se,c,epk,$app,a,b,~token)
-      reply = ack(m,pref,cte,~token)
+      m = finalkey(k,~se,ha,cm,pref,cte)
+      reply = ack(m,pref,cte)
   in
   [ !Epoch(~b,~ck), !Directory(apk), Spent(~ck,seen)[-],
-    In(<$src,$dst>), In(request), Fr(~se), Fr(~token) ]
+    In(<$src,$dst>), In(request), Fr(~se) ]
   --[ Admitted(a,b,$app,$src,c,k,epk,m), UsedCookie(b,$app,$src,c,~ck),
-      Insert(~ck,entry(c),seen), Allocated(m), IssuedToken(~token),
+      Insert(~ck,entry(c),seen), Allocated(m), IssuedToken(m,initialToken(m)),
       EphemeralEncap(epk,~se,m), Answered(b,$src,request,m,reply) ]->
   [ Spent(~ck,seen ++ entry(c)), !Cache(b,$src,request,m,reply),
-    Pending(m,$src,~token), Retry('B','A',m,~token,b2a(m)), Out(<$dst,reply>) ]
+    Pending(m,$src,initialToken(m)), Retry('B','A',m,initialToken(m),b2a(m)), Out(<$dst,reply>) ]
 
 restriction cache_miss:
   "All ck x rest #i. Insert(ck,x,rest ++ x)@i ==> F"
@@ -124,8 +126,10 @@ rule Responder_retry:
 rule Initiator_accept:
   let c = <<pref,tail>,body>
       cte = aenc(~se,pk(~e))
-      m = finalkey(k,~se,c,pk(~e),app,a,b,t)
+      ha = authHash(c,pk(~e))
+      cm = client(k,ha,app,a,b)
+      m = finalkey(k,~se,ha,cm,pref,cte)
   in
-  [ WaitAck(a,b,app,dst,obs,c,k,~e), In(<dst,ack(m,pref,cte,t)>) ]
-  --[ Accepted(a,b,app,obs,c,k,pk(~e),m), Opened(m), TokenReceived(t) ]->
-  [ !Session('A','B',m,dst,a2b(m),b2a(m)), InitialReply(m,t) ]
+  [ WaitAck(a,b,app,dst,obs,c,k,~e), In(<dst,ack(m,pref,cte)>) ]
+  --[ Accepted(a,b,app,obs,c,k,pk(~e),m), Opened(m) ]->
+  [ !Session('A','B',m,dst,a2b(m),b2a(m)), InitialReply(m,initialToken(m)) ]

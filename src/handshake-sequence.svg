@@ -33,15 +33,15 @@
   <text x="507" y="429" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="14" fill="#172f40">Verify A, the source endpoint and epk_A.</text>
   <text x="507" y="446" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="14" fill="#172f40">Allocate state and encapsulate to epk_A.</text>
   <rect x="354" y="463" width="306" height="31" rx="6" fill="#fff5dc" stroke="#bc9950"/>
-  <text x="507" y="483" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="14" fill="#172f40">Derive master, SID and traffic keys.</text>
-  <text x="340" y="518" text-anchor="middle" font-family="Menlo, monospace" font-size="15" fill="#172f40" font-weight="bold">4. ACK  (834 B)</text>
-  <text x="340" y="538" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40">Cookie_Prefix || ct_E || Token || Server_MAC</text>
+  <text x="507" y="483" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="14" fill="#172f40">Derive master, keys, SID and Token.</text>
+  <text x="340" y="518" text-anchor="middle" font-family="Menlo, monospace" font-size="15" fill="#172f40" font-weight="bold">4. ACK  (818 B)</text>
+  <text x="340" y="538" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40">Cookie_Prefix || ct_E || Server_MAC</text>
   <path d="M588 549 H92" stroke="#294858" stroke-width="2"/>
   <path d="M92 549 l11 -5 v10 z" fill="#294858"/>
   <rect x="20" y="558" width="306" height="31" rx="6" fill="#eff8f6" stroke="#8ab9b5"/>
   <text x="173" y="578" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="14" fill="#172f40">Decapsulate ct_E with esk_A.</text>
   <rect x="20" y="595" width="306" height="48" rx="6" fill="#fff5dc" stroke="#bc9950"/>
-  <text x="173" y="615" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="14" fill="#172f40">Derive master, SID and traffic keys.</text>
+  <text x="173" y="615" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="14" fill="#172f40">Derive master, keys, SID and Token.</text>
   <text x="173" y="632" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="14" fill="#172f40">Verify Server_MAC and accept B.</text>
   <text x="340" y="668" text-anchor="middle" font-family="Menlo, monospace" font-size="15" fill="#172f40" font-weight="bold">5. DATA  (full-size example, 1,232 B)</text>
   <text x="340" y="688" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40">SID || Nonce || {1,174 B of application data}</text>

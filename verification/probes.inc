@@ -1,10 +1,10 @@
-// One retry per ACK or regular probe, with the original token and a fresh nonce.
+// One retry per initial or regular probe, with the original token and a fresh nonce.
 // Conservatively allow late retries.
 rule Retry_ping:
-  let c = seal(m,'ping',~n,~token,tx)
+  let c = seal(m,'ping',~n,token,tx)
   in
-  [ Retry(local,peer,m,~token,tx), Fr(~n) ]
-  --[ Sent(local,peer,m,'ping',~n,~token,c), RetriedProbe(m,~token), Sealed(tx,~n) ]->
+  [ Retry(local,peer,m,token,tx), Fr(~n) ]
+  --[ Sent(local,peer,m,'ping',~n,token,c), RetriedProbe(m,token), Sealed(tx,~n) ]->
   [ Out(<'v1','ping',sid(m),~n,c>) ]
 
 // Abstract from timer scheduling. An outstanding probe can be confirmed
@@ -13,7 +13,7 @@ rule Send_ping:
   let c = seal(m,'ping',~n,~token,tx)
   in
   [ !Session(local,peer,m,addr,tx,rx), Fr(~n), Fr(~token) ]
-  --[ Sent(local,peer,m,'ping',~n,~token,c), IssuedToken(~token), Sealed(tx,~n) ]->
+  --[ Sent(local,peer,m,'ping',~n,~token,c), IssuedToken(m,~token), Sealed(tx,~n) ]->
   [ Out(<'v1','ping',sid(m),~n,c>), Probe(local,m,~token),
     Retry(local,peer,m,~token,tx) ]
 

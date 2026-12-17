@@ -3,7 +3,7 @@ use crate::{
         Identity, PublicKey, Secret, hash, mac, open, open_with_nonce, random, seal_with_nonce,
     },
     session::Session,
-    wire::{self, ACK, AUTH, AppId, CHALLENGE, Cookie, INIT, REF_AAD_LEN, SessionId},
+    wire::{self, ACK, AUTH, AppId, CHALLENGE, Cookie, INIT, SessionId},
 };
 use ml_kem::{
     Decapsulate, DecapsulationKey512, Encapsulate, EncapsulationKey512, Generate, KeyExport,
@@ -27,17 +27,25 @@ fn target_hint(app: &AppId, server: &PublicKey) -> [u8; 16] {
     *digest.first_chunk().unwrap()
 }
 
-fn reference_key_and_nonce(sb: &[u8]) -> (Secret, Secret<24>) {
-    let material = mac::<56>(sb, b"reference", &[]);
-    let (key, nonce) = material.split_at(32);
-    (
-        Secret::new(key.try_into().unwrap()),
-        Secret::new(nonce.try_into().unwrap()),
-    )
+struct InitialKeys {
+    reference: Secret,
+    nonce: Secret<24>,
+    challenge: Secret,
 }
 
-fn challenge_key(sb: &[u8], init: &[u8]) -> Secret {
-    mac(sb, b"challenge", &[&hash(&[init])])
+impl InitialKeys {
+    fn new(sb: &[u8]) -> Self {
+        let material = mac::<88>(sb, b"initial", &[]);
+        Self {
+            reference: Secret::new(material[..32].try_into().unwrap()),
+            nonce: Secret::new(material[32..56].try_into().unwrap()),
+            challenge: Secret::new(material[56..].try_into().unwrap()),
+        }
+    }
+}
+
+fn challenge_aad(header: &[u8], init: &[u8]) -> Vec<u8> {
+    [header, init].concat()
 }
 
 // KMAC takes the two 32-byte secrets as one key in the specified order.
@@ -65,30 +73,44 @@ impl<'a> Parties<'a> {
         derive(b"auth", sa, sb, &t)
     }
 
-    fn client_mac(&self, k: &Secret, header: &[u8]) -> Secret {
-        mac(
+    fn client_proof(&self, k: Secret, header: &[u8]) -> AuthProof {
+        let header_hash = hash(&[header]);
+        let mac = mac(
             k.as_ref(),
             b"client",
-            &[header, self.app, self.a.id(), self.b.id()],
-        )
+            &[&header_hash, self.app, self.a.id(), self.b.id()],
+        );
+        AuthProof {
+            k,
+            header_hash,
+            mac,
+        }
     }
+}
+
+struct AuthProof {
+    k: Secret,
+    header_hash: [u8; 32],
+    mac: Secret,
 }
 
 struct Keys {
     sid: SessionId,
+    token: [u8; 16],
     a2b: Secret,
     b2a: Secret,
     server_mac: Secret,
 }
 
-impl Keys {
-    fn new(k: &Secret, ss_e: &[u8], auth: &[u8], ack_header: &[u8]) -> Self {
-        let t_final = hash(&[auth, ack_header]);
-        let master = derive(b"master", k.as_ref(), ss_e, &t_final);
-        let traffic = mac::<80>(master.as_ref(), b"traffic", &[]);
-        let sid = traffic[64..].try_into().unwrap();
-        Self {
+impl AuthProof {
+    fn session_keys(&self, ss_e: &[u8], ack_header: &[u8]) -> Keys {
+        let t_final = hash(&[&self.header_hash, self.mac.as_ref(), ack_header]);
+        let master = derive(b"master", self.k.as_ref(), ss_e, &t_final);
+        let traffic = mac::<96>(master.as_ref(), b"traffic", &[]);
+        let sid = traffic[64..80].try_into().unwrap();
+        Keys {
             sid,
+            token: traffic[80..].try_into().unwrap(),
             a2b: Secret::new(traffic[..32].try_into().unwrap()),
             b2a: Secret::new(traffic[32..64].try_into().unwrap()),
             server_mac: mac(master.as_ref(), b"server", &[&t_final, &sid]),
@@ -107,6 +129,7 @@ pub(crate) struct Initiator<'a> {
 pub(crate) struct Attempt<'a> {
     initiator: Initiator<'a>,
     sb: Zeroizing<ml_kem::SharedKey>,
+    challenge_key: Secret,
     pub init: Vec<u8>,
 }
 
@@ -124,16 +147,17 @@ impl<'a> Initiator<'a> {
         let (ct, sb) = self.server.key.encapsulate();
         let sb = Zeroizing::new(sb);
         let mut init = wire::packet(INIT, &[&self.hint, &random::<16>(), &ct, &[0; 78]]);
-        let (key, nonce) = reference_key_and_nonce(&sb);
+        let initial = InitialKeys::new(&sb);
         init.extend(seal_with_nonce(
-            &key,
-            &nonce,
+            &initial.reference,
+            &initial.nonce,
             &init,
             self.identity.public.identity_ref(),
         ));
         Attempt {
             initiator: self,
             sb,
+            challenge_key: initial.challenge,
             init,
         }
     }
@@ -142,8 +166,8 @@ impl<'a> Initiator<'a> {
 impl Attempt<'_> {
     pub fn answer(&self, challenge: wire::Challenge<'_>) -> Option<Pending> {
         let nc = challenge.cookie.first_chunk()?;
-        let key = challenge_key(&self.sb, &self.init);
-        let fields = open_with_nonce(&key, nc, challenge.header, challenge.encrypted)?;
+        let aad = challenge_aad(challenge.header, &self.init);
+        let fields = open_with_nonce(&self.challenge_key, nc, &aad, challenge.encrypted)?;
         let (ct, observed) = fields.split_first_chunk::<1088>()?;
         let i = self.initiator;
         let peers = Parties::new(&i.app, &i.identity.public, i.server);
@@ -154,13 +178,14 @@ impl Attempt<'_> {
             AUTH,
             &[challenge.cookie, &ephemeral.encapsulation_key().to_bytes()],
         );
-        auth.extend_from_slice(peers.client_mac(&k, &auth).as_ref());
+        let proof = peers.client_proof(k, &auth);
+        auth.extend_from_slice(proof.mac.as_ref());
         Some(Pending {
             auth,
+            proof,
             ephemeral,
             observed: wire::decode_address(observed.try_into().ok()?),
             server: i.server.id,
-            k,
         })
     }
 }
@@ -168,7 +193,7 @@ impl Attempt<'_> {
 // Retain the decapsulation key across invalid ACKs and exact AUTH retries.
 pub(crate) struct Pending {
     ephemeral: DecapsulationKey512,
-    k: Secret,
+    proof: AuthProof,
     server: [u8; 32],
     observed: SocketAddr,
     pub auth: Vec<u8>,
@@ -191,14 +216,14 @@ impl Pending {
             return None;
         }
         let ss_e = Zeroizing::new(self.ephemeral.decapsulate(ack.ct.into()));
-        let keys = Keys::new(&self.k, &ss_e, &self.auth, ack.header);
+        let keys = self.proof.session_keys(&ss_e, ack.header);
         if !bool::from(keys.server_mac.ct_eq(ack.proof)) {
             return None;
         }
         Some(Established {
             session: Session::new(keys.sid, self.server, addr, keys.a2b, keys.b2a, now),
             observed: self.observed,
-            token: *ack.token,
+            token: keys.token,
         })
     }
 }
@@ -305,11 +330,11 @@ impl Responder {
             return None;
         }
         let sb = Zeroizing::new(self.identity.key.decapsulate(init.ct.into()));
-        let (key, nonce) = reference_key_and_nonce(&sb);
+        let initial = InitialKeys::new(&sb);
         let reference = Zeroizing::new(open_with_nonce(
-            &key,
-            &nonce,
-            &init.bytes[..REF_AAD_LEN],
+            &initial.reference,
+            &initial.nonce,
+            init.header,
             init.encrypted_ref,
         )?);
         let a = self.peers.get(reference.as_slice())?.as_ref()?;
@@ -323,12 +348,8 @@ impl Responder {
             .current
             .seal_cookie(&nc, &self.cookie_aad(addr), a.identity_ref(), &k);
         let mut reply = wire::packet(CHALLENGE, &[&nc, &sealed]);
-        reply.extend(seal_with_nonce(
-            &challenge_key(&sb, init.bytes),
-            &nc,
-            &reply,
-            &fields,
-        ));
+        let aad = challenge_aad(&reply, init.bytes);
+        reply.extend(seal_with_nonce(&initial.challenge, &nc, &aad, &fields));
         Some(reply)
     }
 
@@ -348,8 +369,8 @@ impl Responder {
             })?;
         let a = self.peers.get(&reference)?.as_ref()?;
         let peers = Parties::new(&self.app, a, &self.identity.public);
-        let header = &auth.bytes[..auth.bytes.len() - auth.proof.len()];
-        if !bool::from(peers.client_mac(&k, header).ct_eq(auth.proof)) {
+        let proof = peers.client_proof(k, auth.header);
+        if !bool::from(proof.mac.ct_eq(auth.proof)) {
             return None;
         }
         let ephemeral = EncapsulationKey512::new_from_slice(auth.epk).ok()?;
@@ -375,9 +396,8 @@ impl Responder {
         }
         let (ct_e, ss_e) = ephemeral.encapsulate();
         let ss_e = Zeroizing::new(ss_e);
-        let token = random::<16>();
-        let mut ack = wire::packet(ACK, &[&auth.cookie[..16], &ct_e, &token]);
-        let keys = Keys::new(&k, &ss_e, auth.bytes, &ack);
+        let mut ack = wire::packet(ACK, &[&auth.cookie[..16], &ct_e]);
+        let keys = proof.session_keys(&ss_e, &ack);
         drop(ss_e);
         ack.extend_from_slice(keys.server_mac.as_ref());
         let sid = keys.sid;
@@ -385,7 +405,7 @@ impl Responder {
             return None;
         };
         let mut session = Session::new(sid, a.id, addr, keys.b2a, keys.a2b, now);
-        session.await_confirmation(token);
+        session.await_confirmation(keys.token);
         entry.insert(session);
         let cached = slot.insert(CachedReply {
             sid,
@@ -429,7 +449,8 @@ mod tests {
             b: &pin,
             app: &app,
         };
-        invalid.extend_from_slice(peers.client_mac(&first.k, &invalid).as_ref());
+        let proof = peers.client_proof(first.proof.k.clone(), &invalid);
+        invalid.extend_from_slice(proof.mac.as_ref());
         assert!(b.acknowledge(auth_packet(&invalid), addr, now).is_none());
         assert_eq!(b.state_counts(), (0, 0, 0));
 
@@ -462,7 +483,7 @@ mod tests {
         let aad = [app.as_slice(), pin.id(), &wire::address(addr)].concat();
         let state = open_with_nonce(&b.current.key, nc, &aad, &cookie[24..]).unwrap();
         assert_eq!(&state[..16], a.public_key().identity_ref());
-        assert_eq!(&state[16..], original.k.as_ref());
+        assert_eq!(&state[16..], original.proof.k.as_ref());
 
         // Change the application, responder, source IP or port independently.
         for offset in [0, 16, 48, 64] {
