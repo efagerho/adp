@@ -121,7 +121,7 @@ lemma initiator_accepted_secrecy [hide_lemma=master_source,
     hide_lemma=responder_agreement, hide_lemma=challenge_transcript, hide_lemma=cookie_binding,
     hide_lemma=initiator_early_secret, hide_lemma=early_secret_source]:
   "All a b app src c k epk m t #i #u. Accepted(a,b,app,src,c,k,epk,m)@i
-     & K(t)@u & (t = m | t = a2b(m) | t = b2a(m)) ==>
+     & K(t)@u & (t = m | t = traffic640(m) | t = a2b(m) | t = b2a(m)) ==>
        (Ex #x. StaticLeak(b)@x & x < i)
        | (Ex ck #h #x. Issued(a,b,app,src,c,k,ck)@h
             & CookieLeak(b,ck)@x & x < i)"

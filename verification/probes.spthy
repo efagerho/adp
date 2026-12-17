@@ -2,7 +2,7 @@ theory ADP_v1_probes
 begin
 
 builtins: symmetric-encryption
-functions: sid/1, a2b/1, b2a/1
+#include "traffic.inc"
 
 // Isolate record and probe behaviour from the KEMs. B has constructed
 // an ACK but has only pending state until it receives confirmation.

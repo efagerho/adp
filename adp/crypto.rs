@@ -7,7 +7,7 @@ use std::io;
 use tiny_keccak::{Hasher, Kmac, Sha3};
 use zeroize::Zeroizing;
 
-pub(crate) type Secret = Zeroizing<[u8; 32]>;
+pub(crate) type Secret<const N: usize = 32> = Zeroizing<[u8; N]>;
 
 pub struct Identity {
     pub(crate) key: DecapsulationKey768,
@@ -76,13 +76,14 @@ pub(crate) fn hash(fields: &[&[u8]]) -> [u8; 32] {
     out
 }
 
-pub(crate) fn mac(key: &[u8], purpose: &[u8], fields: &[&[u8]]) -> Secret {
+// KMAC encodes the requested output length into the computation.
+pub(crate) fn mac<const N: usize>(key: &[u8], purpose: &[u8], fields: &[&[u8]]) -> Secret<N> {
     let label = [b"ADP-".as_slice(), purpose, &[1]].concat();
     let mut h = Kmac::v256(key, &label);
     for field in fields {
         h.update(field);
     }
-    let mut out = Secret::default();
+    let mut out = Secret::new([0; N]);
     h.finalize(out.as_mut());
     out
 }

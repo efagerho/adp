@@ -27,8 +27,13 @@ fn target_hint(app: &AppId, server: &PublicKey) -> [u8; 16] {
     *digest.first_chunk().unwrap()
 }
 
-fn reference_keys(sb: &[u8]) -> (Secret, Secret) {
-    (mac(sb, b"reference", &[]), mac(sb, b"reference-nonce", &[]))
+fn reference_key_and_nonce(sb: &[u8]) -> (Secret, Secret<24>) {
+    let material = mac::<56>(sb, b"reference", &[]);
+    let (key, nonce) = material.split_at(32);
+    (
+        Secret::new(key.try_into().unwrap()),
+        Secret::new(nonce.try_into().unwrap()),
+    )
 }
 
 fn challenge_key(sb: &[u8], init: &[u8]) -> Secret {
@@ -80,12 +85,12 @@ impl Keys {
     fn new(k: &Secret, ss_e: &[u8], auth: &[u8], ack_header: &[u8]) -> Self {
         let t_final = hash(&[auth, ack_header]);
         let master = derive(b"master", k.as_ref(), ss_e, &t_final);
-        let expand = |label: &[u8]| mac(master.as_ref(), label, &[]);
-        let sid = *expand(b"sid").first_chunk().unwrap();
+        let traffic = mac::<80>(master.as_ref(), b"traffic", &[]);
+        let sid = traffic[64..].try_into().unwrap();
         Self {
             sid,
-            a2b: expand(b"a2b"),
-            b2a: expand(b"b2a"),
+            a2b: Secret::new(traffic[..32].try_into().unwrap()),
+            b2a: Secret::new(traffic[32..64].try_into().unwrap()),
             server_mac: mac(master.as_ref(), b"server", &[&t_final, &sid]),
         }
     }
@@ -119,10 +124,10 @@ impl<'a> Initiator<'a> {
         let (ct, sb) = self.server.key.encapsulate();
         let sb = Zeroizing::new(sb);
         let mut init = wire::packet(INIT, &[&self.hint, &random::<16>(), &ct, &[0; 78]]);
-        let (key, nonce) = reference_keys(&sb);
+        let (key, nonce) = reference_key_and_nonce(&sb);
         init.extend(seal_with_nonce(
             &key,
-            nonce.first_chunk().unwrap(),
+            &nonce,
             &init,
             self.identity.public.identity_ref(),
         ));
@@ -300,10 +305,10 @@ impl Responder {
             return None;
         }
         let sb = Zeroizing::new(self.identity.key.decapsulate(init.ct.into()));
-        let (key, nonce) = reference_keys(&sb);
+        let (key, nonce) = reference_key_and_nonce(&sb);
         let reference = Zeroizing::new(open_with_nonce(
             &key,
-            nonce.first_chunk()?,
+            &nonce,
             &init.bytes[..REF_AAD_LEN],
             init.encrypted_ref,
         )?);

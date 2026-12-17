@@ -1,6 +1,12 @@
 builtins: asymmetric-encryption, symmetric-encryption, hashing
-functions: target16/2, ref16/1, kr/1, nr/1, kc/2, early/3, client/6,
-           server/1, master/3, sid/1, a2b/1, b2a/1
+#include "traffic.inc"
+functions: target16/2, ref16/1, reference448/1, slice32_56/1, kc/2,
+           early/3, client/6, server/1, master/3
+
+// One 448-bit KMAC output under "ADP-reference" || 0x01.
+macros:
+  kr(sb) = slice0_32(reference448(sb)),
+  nr(sb) = slice32_56(reference448(sb))
 
 // Constant packet tags include the version. The fixed zero padding is
 // implicit in head. The public nonce nc is <Cookie_Prefix,tail>.

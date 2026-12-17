@@ -18,6 +18,9 @@ lemma authenticated_master_secrecy [reuse, hide_lemma=master_source]:
      not (Ex #u. KU(m)@u)"
 
 // Reduce key disclosure to master disclosure before expanding the transcript.
+lemma traffic_material_source [reuse, heuristic={keys}]:
+  "All m #u. KU(traffic640(m))@u ==> (Ex #x. KU(m)@x & x < u)"
+
 lemma a2b_key_source [reuse, heuristic={keys}]:
   "All m #u. KU(a2b(m))@u ==> (Ex #x. KU(m)@x & x < u)"
 
@@ -27,4 +30,4 @@ lemma b2a_key_source [reuse, heuristic={keys}]:
 lemma traffic_secrecy [hide_lemma=master_source]:
   "All a b app src c k epk m #s #j.
      SentAuth(a,b,app,src,c,k,epk)@s & Admitted(a,b,app,src,c,k,epk,m)@j ==>
-     not (Ex t #u. K(t)@u & (t = m | t = a2b(m) | t = b2a(m)))"
+     not (Ex t #u. K(t)@u & (t = m | t = traffic640(m) | t = a2b(m) | t = b2a(m)))"

@@ -27,6 +27,10 @@ Each epoch starts with an empty `Spent` table. On a valid `AUTH`, B atomically t
 
 ## Key disclosure and forward secrecy
 
+The [key schedule](../src/specification.md#4-key-derivation) uses two variable-length KMAC256 outputs. [`reference448(ss_B)`](wire.inc) supplies `K_ref` and `Nonce_ref` (32 and 24 bytes). [`traffic640(master)`](traffic.inc) supplies `K_A2B`, `K_B2A` and `SID` (32, 32 and 16 bytes). Each slice is a public function of the full output. The model assumes disjoint slices of a pseudorandom output reveal nothing about one another.
+
+The transport theory publishes `SID` with every record. `traffic_material_source`, `a2b_key_source` and `b2a_key_source` require prior knowledge of the master to recover the full output or either traffic key. `reference_protection` covers both slices of the reference output.
+
 The adversary may obtain static keys and individual cookie keys independently at any time. The [authentication lemmas](security.inc) and [forward-secrecy lemmas](forward.inc) distinguish the early key from the traffic keys.
 
 | Disclosure | Consequence in the model |
@@ -36,7 +40,7 @@ The adversary may obtain static keys and individual cookie keys independently at
 | One cookie key before admission | The adversary can forge an admission for an unchallenged address without either static key. See `cookie_compromise`. |
 | The matching cookie key after `AUTH` | A can accept a forged `ACK` with a master known to the adversary even if B never allocates a session. See `cookie_compromise_forged_ack`. |
 | The matching cookie key after acceptance | The adversary can recover `k` from the recorded cookie without either static key. See `late_cookie_disclosure`. |
-| All of the above | For matching honest `AUTH` and admission events, the ephemeral secret, master and both traffic keys remain secret. See `ephemeral_secrecy` and `traffic_secrecy`. |
+| All of the above | For matching honest `AUTH` and admission events, the ephemeral secret, master, full traffic output and both traffic keys remain secret. See `ephemeral_secrecy` and `traffic_secrecy`. |
 
 Matching events agree on both identities, application, address, cookie, authentication key and ephemeral public key. The matching-session result assumes the ephemeral private key and encapsulation secret remain unavailable. `initiator_accepted_secrecy` and `responder_key_secrecy` start from one party’s local event and account for impersonation before acceptance or admission.
 

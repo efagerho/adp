@@ -11,14 +11,24 @@ use tokio::time::Instant;
 const APP: [u8; 16] = *b"com.acme.echo/v1";
 
 #[test]
-fn kmac_uses_fixed_output_and_binary_version_label() {
-    // Independent OpenSSL KMAC-256 result for a zero key, empty message and ADP-a2b || 01.
-    let expected = [
-        0xbd, 0x53, 0x27, 0x6d, 0x72, 0x04, 0x9a, 0x9b, 0x06, 0x3a, 0x9b, 0x44, 0xa0, 0x71, 0xdc,
-        0x5d, 0xfe, 0xe6, 0x0e, 0x7a, 0x5c, 0x7d, 0x3a, 0x15, 0x6b, 0x16, 0x33, 0xf8, 0x33, 0xb2,
-        0x3e, 0x6b,
-    ];
-    assert_eq!(*crate::crypto::mac(&[0; 32], b"a2b", &[]), expected);
+fn kmac_matches_openssl_at_each_output_length() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+
+    // KMAC-256 with 32 zero key bytes, empty input and ADP-<purpose> || 0x01.
+    fn check<const N: usize>(purpose: &[u8], expected: &str) {
+        let output = crate::crypto::mac::<N>(&[0; 32], purpose, &[]);
+        assert_eq!(STANDARD.encode(output.as_slice()), expected);
+    }
+
+    check::<32>(b"challenge", "KFGaJXY7HoZ0S/yzWyHZ1ss34bFFN+XhynJ1zW2q3sY=");
+    check::<56>(
+        b"reference",
+        "aAEthklhxz75hYt1MGQfdpnc+sy6tBnt5wZ9Y5bPqTWrrHfEE3yV+IVEteWQTyvdyTfpxvSo8Bo=",
+    );
+    check::<80>(
+        b"traffic",
+        "VyVFUdDEqBmiU/c7UCKlWHoRX+L9LFCUqojKI9FdFmvD0iS1jeuszRE99BoWbJnMGlXITcmm7ai1ERkl1kAjQF7djAb6Y24xVRPwmwFoPaQ=",
+    );
 }
 
 fn addr(port: u16) -> SocketAddr {
@@ -501,6 +511,7 @@ async fn client_retries_missing_flights() {
 fn initiator_matches_wire_equations() {
     use crate::crypto::{hash, mac, open, open_with_nonce, seal_with_nonce};
     use ml_kem::{Decapsulate, Encapsulate};
+    use tiny_keccak::{Hasher, Kmac};
     let (a, pin) = keys();
     let b = Identity::from_seed(&[9; 64]);
     let attempt = Initiator::new(&a, &pin, APP).start();
@@ -511,16 +522,18 @@ fn initiator_matches_wire_equations() {
     assert_eq!(&init[1122..1200], &[0; 78]);
     let ct_b: &wire::Ciphertext = init[34..1122].try_into().unwrap();
     let sb = b.key.decapsulate(ct_b.into());
-    let kr = mac(&sb, b"reference", &[]);
-    let nr = mac(&sb, b"reference-nonce", &[]);
-    let r = open_with_nonce(&kr, nr.first_chunk().unwrap(), &init[..1200], &init[1200..]).unwrap();
+    let mut reference = [0; 56];
+    Kmac::v256(&sb, b"ADP-reference\x01").finalize(&mut reference);
+    let kr = Secret::new(reference[..32].try_into().unwrap());
+    let nr = reference[32..].try_into().unwrap();
+    let r = open_with_nonce(&kr, nr, &init[..1200], &init[1200..]).unwrap();
     assert_eq!(r, &id_a[..16]);
     let (ct_a, sa) = a.public_key().key.encapsulate();
     let src = wire::address(addr(4040));
     let cookie = [3; 88];
     let nc = &cookie[..24];
     let t = hash(&[init, &ct_a, &src, nc, &APP, id_a, id_b]);
-    let early = mac(&[sa.as_slice(), sb.as_slice()].concat(), b"auth", &[&t]);
+    let early = mac::<32>(&[sa.as_slice(), sb.as_slice()].concat(), b"auth", &[&t]);
     let kc = mac(&sb, b"challenge", &[&hash(&[init])]);
     let mut challenge = wire::packet(wire::CHALLENGE, &[&cookie]);
     let plain = [ct_a.as_slice(), &src].concat();
@@ -533,7 +546,7 @@ fn initiator_matches_wire_equations() {
     let pending = attempt.answer(challenge_packet(&challenge)).unwrap();
     assert_eq!(
         &pending.auth[890..],
-        mac(
+        mac::<32>(
             early.as_ref(),
             b"client",
             &[&pending.auth[..890], &APP, id_a, id_b]
@@ -546,13 +559,17 @@ fn initiator_matches_wire_equations() {
     let token = [7; 16];
     let mut ack = wire::packet(wire::ACK, &[&cookie[..16], &ct_e, &token]);
     let t_final = hash(&[&pending.auth, &ack]);
-    let master = mac(
+    let master = mac::<32>(
         &[early.as_slice(), ss_e.as_slice()].concat(),
         b"master",
         &[&t_final],
     );
-    let sid = &mac(master.as_ref(), b"sid", &[])[..16];
-    let tag = mac(master.as_ref(), b"server", &[&t_final, sid]);
+    let mut traffic = [0; 80];
+    Kmac::v256(master.as_ref(), b"ADP-traffic\x01").finalize(&mut traffic);
+    let tx = Secret::new(traffic[..32].try_into().unwrap());
+    let rx = Secret::new(traffic[32..64].try_into().unwrap());
+    let sid = &traffic[64..];
+    let tag = mac::<32>(master.as_ref(), b"server", &[&t_final, sid]);
     ack.extend_from_slice(tag.as_ref());
     let ready = pending
         .finish(ack_packet(&ack), addr(5050), Instant::now())
@@ -560,9 +577,7 @@ fn initiator_matches_wire_equations() {
     assert_eq!(ready.token, token);
     assert_eq!(ready.session.id(), sid);
     let first = ready.session.data(b"test");
-    let tx = mac(master.as_ref(), b"a2b", &[]);
     assert_eq!(open(&tx, &first[..18], &first[18..]).unwrap(), b"test");
-    let rx = mac(master.as_ref(), b"b2a", &[]);
     let mut record = wire::packet(wire::DATA, &[sid]);
     record.extend(crate::crypto::seal(&rx, &record, b"reply"));
     let mut session = ready.session;

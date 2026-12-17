@@ -14,7 +14,7 @@ prio:
 prio:
   regex "InitialReply|WaitAck"
 deprio:
-  regex "!Session|!KU\( sid\("
+  regex "!Session|!KU\( slice64_80\("
 
 lemma ping_token_source [sources, heuristic={echo}]:
   "All s r m n token c k #i. Received(s,r,m,'ping',n,token,c,k)@i ==>
@@ -41,7 +41,7 @@ prio:
 prio:
   regex "!KU\( (client|server|senc)\("
 deprio:
-  regex "!KU\( (sid|~token)"
+  regex "!KU\( (slice64_80|~token)"
 
 lemma bidirectional_data_and_replay [heuristic={witness}, hide_lemma=pong_token_source]:
   exists-trace
@@ -123,13 +123,13 @@ lemma receive_keys [reuse]:
 tactic: records
 presort: s
 prio:
-  regex "!KU\( (master|a2b|b2a)\(|!KU\( ~p "
+  regex "!KU\( (master|traffic640|slice0_32|slice32_64)\(|!KU\( ~p "
 prio:
   regex "IssuedToken|∥|!KU\( senc\(<'v1'"
 prio:
   regex "Retry\(|!Session|InitialReply|Pending"
 deprio:
-  regex "!KU\( sid\(|!KU\( ~token"
+  regex "!KU\( slice64_80\(|!KU\( ~token"
 
 lemma private_payload_source [reuse, heuristic={records}]:
   "All m k p #s #u. PrivateData(m,k,p)@s & K(p)@u ==>

@@ -31,7 +31,7 @@ ADP version 1 (`0x01`) uses a fixed suite and carries no certificates. Peers MUS
 | Static KEM (Category 3) | ML-KEM-768 ([FIPS 203](https://csrc.nist.gov/pubs/fips/203/final)) | 1,184-byte public key, 1,088-byte ciphertext, 32-byte shared secret |
 | Ephemeral KEM (Category 1) | ML-KEM-512 ([FIPS 203](https://csrc.nist.gov/pubs/fips/203/final)) | 800-byte public key, 768-byte ciphertext, 32-byte shared secret |
 | Identity and transcript hash | SHA3-256 ([FIPS 202](https://csrc.nist.gov/pubs/fips/202/final)) | 32-byte digest |
-| Key derivation and MAC | KMAC256 ([SP 800-185](https://csrc.nist.gov/pubs/sp/800/185/final), [SP 800-108 Rev. 1, §4.4](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-108r1-upd1.pdf#page=19)) | 32-byte output, distinct [customization string](#4-key-derivation) per purpose |
+| Key derivation and MAC | KMAC256 ([SP 800-185](https://csrc.nist.gov/pubs/sp/800/185/final), [SP 800-108 Rev. 1, §4.4](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-108r1-upd1.pdf#page=19)) | 32, 56 or 80 output bytes per [derivation](#4-key-derivation) |
 | Authenticated encryption (AEAD) | `AEAD_XChaCha20_Poly1305` ([draft-irtf-cfrg-xchacha-03, §2](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-xchacha-03#section-2)) | 32-byte key, 24-byte nonce, 16-byte tag |
 
 At startup B samples a cookie key `K_curr ← {0,1}²⁵⁶`. Every five seconds B erases any `K_prev`, sets `K_prev := K_curr` and samples a fresh `K_curr ← {0,1}²⁵⁶`. A [cookie](#cookie) expires at the second epoch boundary after issuance. These keys and the authenticated directory are independent of incoming attempts.
@@ -50,20 +50,21 @@ B sends the ephemeral ciphertext in [`ACK`](#ack), completing the key exchange i
 
 `ε` denotes the empty string. Packet names in equations denote complete UDP payloads. `Seal` returns the ciphertext followed by its tag. All random samples are independent. KEM subscripts identify the ML-KEM parameter set.
 
+Request exactly `ℓ` bits from KMAC256 (default 256). Split each multi-field output into [disjoint byte ranges](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-108r1-upd1.pdf#page=23) in the order shown.
+
 ```text
-D(label, key, msg) := KMAC256(key, msg, 256, "ADP-" || label || 0x01)
+D(label, key, msg, ℓ = 256) := KMAC256(key, msg, ℓ, "ADP-" || label || 0x01)
 ```
 
-**Reference protection.** A encapsulates to `pk_B`. B decapsulates `ct_B` with `sk_B`. A seals the reference once per attempt using a derived 24-byte nonce. `ZeroPad` is 78 zero bytes.
+**Reference protection.** A encapsulates to `pk_B`. B decapsulates `ct_B` with `sk_B`. Both derive a 32-byte key and a 24-byte nonce in one call. A seals the reference once per attempt. `ZeroPad` is 78 zero bytes.
 
 ```text
-(ss_B, ct_B) ← Encaps₇₆₈(pk_B)
-Nonce_A      ← {0,1}¹²⁸
-AAD_R        := 0x01 || 0x01 || Target_Hint || Nonce_A || ct_B || ZeroPad
-K_ref        := D("reference", ss_B, ε)
-Nonce_ref    := D("reference-nonce", ss_B, ε)[0..24]
-INIT         := AAD_R || Seal(K_ref, Nonce_ref, AAD_R, Identity_Ref)
-K_ch         := D("challenge", ss_B, H(INIT))
+(ss_B, ct_B)       ← Encaps₇₆₈(pk_B)
+Nonce_A            ← {0,1}¹²⁸
+AAD_R              := 0x01 || 0x01 || Target_Hint || Nonce_A || ct_B || ZeroPad
+K_ref || Nonce_ref := D("reference", ss_B, ε, 448)
+INIT               := AAD_R || Seal(K_ref, Nonce_ref, AAD_R, Identity_Ref)
+K_ch               := D("challenge", ss_B, H(INIT))
 ```
 
 **Stateless challenge.** B encapsulates to the unique `pk_A` selected by the reference. A opens [`CHALLENGE`](#challenge) before decapsulating `ct_A` with `sk_A`. `Observed_Addr` is the [canonical source address](#canon-addr) of `INIT`. B seals the authentication key `k` and the reference inside the [cookie](#cookie).
@@ -100,16 +101,14 @@ Cookie_Prefix := Cookie[0..16]
 ACK_Header    := 0x01 || 0x04 || Cookie_Prefix || ct_E || Token
 ```
 
-**Session keys and server authentication.** Both peers combine `k` and `ss_E`. The final transcript hash covers the complete `AUTH` and the first 802 bytes of `ACK`.
+**Session keys and server authentication.** The final transcript hash covers the complete `AUTH` and the first 802 bytes of `ACK`. Both peers derive two 32-byte traffic keys and a 16-byte `SID` in one call.
 
 ```text
-T_final    := H(AUTH || ACK_Header)
-master     := D("master", k || ss_E, T_final)
-K_A2B      := D("a2b", master, ε)
-K_B2A      := D("b2a", master, ε)
-SID        := D("sid", master, ε)[0..16]
-Server_MAC := D("server", master, T_final || SID)
-ACK        := ACK_Header || Server_MAC
+T_final               := H(AUTH || ACK_Header)
+master                := D("master", k || ss_E, T_final)
+K_A2B || K_B2A || SID := D("traffic", master, ε, 640)
+Server_MAC            := D("server", master, T_final || SID)
+ACK                   := ACK_Header || Server_MAC
 ```
 
 Erase transient secrets after their last use, including on failure or timeout. A retains `esk_A` only until it verifies `ACK` or abandons the attempt. B erases `ss_E` after deriving `master`. [Retries](#retries) reuse packet bytes.

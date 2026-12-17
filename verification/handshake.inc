@@ -9,7 +9,7 @@ prio:
 prio:
   regex "IssuedToken|!KU\( ~(sa|sb|se|ck|sk|b|a|p)( |\.)"
 prio:
-  regex "!KU\( (master|a2b|b2a|client|server|early|kc|kr|nr)\("
+  regex "!KU\( (master|traffic640|reference448|slice0_32|slice32_64|slice32_56|client|server|early|kc)\("
 prio:
   regex "WaitAck|WaitChallenge|!Directory|!Epoch|!Session|InitialReply|Pending"
 prio:
@@ -17,7 +17,7 @@ prio:
 prio:
   regex "!KU\( senc\(<'v1'"
 deprio:
-  regex "!KU\( sid\(|!KU\( ~token"
+  regex "!KU\( slice64_80\(|!KU\( ~token"
 
 // Resolve the cookie before exploring the authentication proof.
 tactic: cookie
