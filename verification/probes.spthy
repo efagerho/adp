@@ -10,7 +10,7 @@ rule Issue_ACK:
   [ Fr(~m), Fr(~token), In(<$src,$dst>) ]
   --[ Checked(~m) ]->
   [ Pending(~m,$src,~token), AwaitAck(~m,$dst,~token),
-    Retry('B','A',~m,~token,b2a(~m)), !CanReveal(~m) ]
+    Retry('B','A',~m,~token,b2a(~m)), !CanReveal(~m), Out(~token) ]
 
 rule Accept_ACK:
   [ AwaitAck(m,addr,token) ]

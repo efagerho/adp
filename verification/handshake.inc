@@ -1,153 +1,136 @@
-// Prefer the cookie's origin in the transcript proof, and the traffic
-// and KEM key dependencies in the agreement and secrecy proofs.
-tactic: cookie
-presort: s
-prio:
-  regex "WaitChallenge|!Directory|!Epoch"
-prio:
-  regex "!KU\( (senc\(< *ke\(|~ck )"
-
-// Follow the incoming ciphertext before expanding unrelated session facts.
-tactic: echo
-presort: s
-prio:
-  regex "last|∥|IssuedToken"
-prio:
-  regex "!KU\( senc\(<'v1', 'ping'|Retry\("
-prio:
-  regex "InitialReply|WaitAck|!KU\( senc\(<aenc\("
-deprio:
-  regex "!Session|!KU\( sid\("
-
-tactic: keys
-presort: s
-prio:
-  regex "IssuedToken"
-prio:
-  regex "WaitAck|WaitChallenge|!Directory|!Epoch|!Session"
-prio:
-  regex "!KU\( (kack|kref|nref|master|kb|a2b|b2a)\("
-prio:
-  regex "!KU\( ~p "
-prio:
-  regex "!KU\( senc\(<'v1'"
-prio:
-  regex "!KU\( (ke\(|~ck )"
-deprio:
-  regex "!KU\( ~token"
-
 #include "wire.inc"
 builtins: multiset
 functions: entry/1
 
-// The authenticated vote-account directory is public. A registered
-// validator may be compromised even before the first exchange.
+tactic: keys
+presort: s
+prio:
+  regex "WaitChallenge|WaitAck|!Epoch|!Identity|!Directory"
+prio:
+  regex "IssuedToken|!KU\( ~(sa|sb|se|g|ck|sk|b|a|p)( |\.)"
+prio:
+  regex "!KU\( (master|a2b|b2a|client|server|early|kc|kr|nr)\("
+prio:
+  regex "WaitAck|WaitChallenge|!Directory|!Epoch|!Session|InitialReply|Pending"
+prio:
+  regex "∥"
+prio:
+  regex "!KU\( senc\(<'v1'"
+deprio:
+  regex "!KU\( sid\(|!KU\( ~token"
+
+// Resolve both seals before exploring the authentication proof.
+tactic: cookie
+presort: s
+prio:
+  regex "!Epoch|!Identity|!Directory"
+prio:
+  regex "!KU\( ~(ck|g)|!KU\( senc\(senc|!KU\( senc\(<ref16"
+prio:
+  regex "!Directory|!Epoch|∥"
+deprio:
+  regex "!KU\( client"
+
 rule New_identity:
-  [ Fr(~sk) ]
+  [ Fr(~sk), Fr(~g) ]
   --[ Honest(h(pk(~sk))) ]->
-  [ !Identity(~sk), !Directory(pk(~sk)), Out(pk(~sk)) ]
+  [ !Identity(~sk,~g), !Directory(pk(~sk)), Out(pk(~sk)) ]
 
 rule Reveal_static:
-  [ !Identity(~sk) ]
+  [ !Identity(~sk,~g) ]
   --[ StaticLeak(h(pk(~sk))) ]->
   [ Out(~sk) ]
 
+rule Reveal_guard:
+  [ !Identity(~b,~g) ]
+  --[ GuardLeak(h(pk(~b))) ]->
+  [ Out(~g) ]
+
 rule New_epoch:
-  [ !Identity(~b), Fr(~ck) ]
+  [ !Identity(~b,~g), Fr(~ck) ]
   -->
-  [ !Epoch(~b,~ck), Spent(~ck,'empty') ]
+  [ !Epoch(~b,~g,~ck), Spent(~ck,'empty') ]
 
 rule Reveal_epoch:
-  [ !Epoch(~b,~ck) ]
+  [ !Epoch(~b,~g,~ck) ]
   --[ CookieLeak(h(pk(~b)),~ck) ]->
   [ Out(~ck) ]
 
 rule Initiator_INIT:
-  let b = h(bpk)
-      msg = init($app,b,~n,pk(~e))
+  let a = h(pk(~a))
+      b = h(bpk)
+      hdr = head($app,b,~n,aenc(~sb,bpk))
+      msg = init(hdr,~sb,a)
   in
-  [ !Identity(~a), !Directory(bpk), In(<$app,$dst>), Fr(~n), Fr(~e) ]
-  --[ Ephemeral(pk(~e)) ]->
-  [ WaitChallenge(~a,bpk,$app,$dst,~n,~e), Out(msg) ]
+  [ !Identity(~a,~g), !Directory(bpk), In(<$app,$dst>), Fr(~n), Fr(~sb) ]
+  --[ Started(a,b,$app,msg), Encapsulated(b,~sb),
+      ReferenceKeys(msg,kr(~sb),nr(~sb)), Sealed(kr(~sb),nr(~sb)) ]->
+  [ WaitChallenge(~a,bpk,$app,$dst,msg,~sb), Out(msg) ]
 
-// No responder state survives this rule.
+// No per-request output facts other than the datagram itself.
 rule Responder_CHALLENGE:
-  let b = h(pk(~b))
-      msg = init($app,b,n,epk)
-      cte = aenc(~sse,epk)
-      te = h(<msg,cte>)
-      k = ke(~sse,te,b)
-      cookie = ticket(~ck,<~pref,~tail>,$app,$src,k,te)
+  let a = h(apk)
+      b = h(pk(~b))
+      msg = init(head($app,b,n,aenc(sb,pk(~b))),sb,a)
+      nc = <~pref,~tail>
+      cta = aenc(~sa,apk)
+      k = earlykey(~sa,sb,msg,cta,$src,nc,$app,a,b)
+      c = ticket(~ck,~g,nc,$app,b,$src,a,k)
+      reply = challenge(sb,msg,c,cta,$src)
   in
-  [ !Epoch(~b,~ck), In(msg), In(<$src,$dst>),
-    Fr(~sse), Fr(~pref), Fr(~tail) ]
-  --[ Issued(b,$app,$src,cookie,~ck,msg,cte), Encapsulated(h(epk),~sse),
-      Sealed(~ck,<~pref,~tail>) ]->
-  [ Out(<$dst,'challenge',n,cookie,cte>) ]
+  [ !Epoch(~b,~g,~ck), !Directory(apk), In(<$src,$dst>), In(msg),
+    Fr(~sa), Fr(~pref), Fr(~tail) ]
+  --[ Issued(a,b,$app,$src,c,k,~ck), Challenged(msg,c), Encapsulated(a,~sa),
+      Sealed(~g,nc), Sealed(~ck,nc), Sealed(kc(sb,h(msg)),nc) ]->
+  [ Out(<$dst,'challenge',c,reply>) ]
 
+// A fresh ML-KEM-512 key is authenticated by the two static KEMs.
+// The network already knows the returned cookie.
 rule Initiator_AUTH:
   let a = h(pk(~a))
       b = h(bpk)
-      msg = init($app,b,~n,pk(~e))
-      cookie = <<pref,tail>,box>
-      cte = aenc(~sse,pk(~e))
-      te = h(<msg,cte>)
-      k = ke(~sse,te,b)
-      ctb = aenc(~ssb,bpk)
-      r = aad(cookie,ctb)
-      tb = h(<te,$app,b,r>)
-      base = kb(k,~ssb,tb)
-      auth = <r,reference(base,r,a)>
+      nc = <pref,tail>
+      c = <nc,body>
+      cta = aenc(~sa,pk(~a))
+      reply = challenge(~sb,msg,c,cta,$obs)
+      k = earlykey(~sa,~sb,msg,cta,$obs,nc,app,a,b)
   in
-  [ WaitChallenge(~a,bpk,$app,$dst,~n,~e),
-    In(<$dst,'challenge',~n,cookie,cte>), Fr(~ssb) ]
-  --[ SentAuth(a,b,$app,auth), SentFields(auth,msg,cte,cookie),
-      ReferenceKeys(auth,kref(base),nref(base),kack(base)), Encapsulated(b,~ssb),
-      Sealed(kref(base),nref(base)) ]->
-  [ WaitAck(~a,b,$app,$dst,pref,base,auth), Out(auth) ]
+  [ WaitChallenge(~a,bpk,app,dst,msg,~sb), In(<dst,'challenge',c,reply>), Fr(~e) ]
+  --[ SentAuth(a,b,app,$obs,c,k,pk(~e)), AnsweredChallenge(msg,c), Ephemeral(pk(~e)) ]->
+  [ WaitAck(a,b,app,dst,$obs,c,k,~e), Out(<pk(~e),client(k,c,pk(~e),app,a,b)>) ]
 
-// The AUTH tag proves knowledge of the early secrets only. All registered
-// public keys are candidates for the encrypted reference.
+// B opens both cookie layers and checks the client MAC in the only
+// transition that allocates state. A retry reuses this encapsulation.
 rule Responder_ACK:
   let a = h(apk)
       b = h(pk(~b))
-      cookie = ticket(~ck,<pref,tail>,$app,$src,k,te)
-      ctb = aenc(ssb,pk(~b))
-      r = aad(cookie,ctb)
-      tb = h(<te,$app,b,r>)
-      base = kb(k,ssb,tb)
-      auth = <r,reference(base,r,a)>
-      cta = aenc(~ssa,apk)
-      ta = finalhash(pref,~na,cta,$src,~token,a)
-      m = master(base,~ssa,ta)
-      ack = reply(base,pref,~na,cta,$src,~token,m)
+      c = ticket(~ck,~g,<pref,tail>,$app,b,$src,a,k)
+      request = auth(k,c,epk,$app,a,b)
+      cte = aenc(~se,epk)
+      m = finalkey(k,~se,c,epk,$app,a,b,~token)
+      reply = ack(m,pref,cte,~token)
   in
-  [ !Epoch(~b,~ck), Spent(~ck,seen)[-], !Directory(apk), In(<$src,$dst>), In(auth),
-    Fr(~ssa), Fr(~na), Fr(~token) ]
-  --[ UsedCookie(b,$app,$src,cookie,~ck), Insert(~ck,entry(cookie),seen), IssuedToken(~token),
-      Answered(a,b,$app,auth,m,$src,ack), Encapsulated(a,~ssa),
-      PendingKey(a,m), Sealed(kack(base),~na) ]->
-  [ Spent(~ck,seen ++ entry(cookie)), !Cache(b,$src,auth,m,ack),
-    Pending(m,$src,~token), Retry('B','A',m,~token,b2a(m)), Out(<$dst,ack>) ]
+  [ !Epoch(~b,~g,~ck), !Directory(apk), Spent(~ck,seen)[-],
+    In(<$src,$dst>), In(request), Fr(~se), Fr(~token) ]
+  --[ Admitted(a,b,$app,$src,c,k,epk,m), UsedCookie(b,$app,$src,c,~ck),
+      Insert(~ck,entry(c),seen), Allocated(m), IssuedToken(~token),
+      EphemeralEncap(epk,~se,m), Answered(b,$src,request,m,reply) ]->
+  [ Spent(~ck,seen ++ entry(c)), !Cache(b,$src,request,m,reply),
+    Pending(m,$src,~token), Retry('B','A',m,~token,b2a(m)), Out(<$dst,reply>) ]
 
-// A lookup tests only the current contents of this epoch's table.
-// The initial marker keeps the AC multiset nonempty.
 restriction cache_miss:
   "All ck x rest #i. Insert(ck,x,rest ++ x)@i ==> F"
 
-// The network already has the original ACK and can replay it freely.
 rule Responder_retry:
-  [ !Cache(b,$src,auth,m,ack), In(<$src,auth>) ]
-  --[ Retried(b,$src,auth,m,ack) ]->
+  [ !Cache(b,$src,request,m,reply), In(<$src,request>) ]
+  --[ Retried(b,$src,request,m,reply) ]->
   [ ]
 
 rule Initiator_accept:
-  let a = h(pk(~a))
-      cta = aenc(~ssa,pk(~a))
-      ta = finalhash(pref,na,cta,$obs,~token,a)
-      m = master(base,~ssa,ta)
-      ack = reply(base,pref,na,cta,$obs,~token,m)
+  let c = <<pref,tail>,body>
+      cte = aenc(~se,pk(~e))
+      m = finalkey(k,~se,c,pk(~e),app,a,b,t)
   in
-  [ WaitAck(~a,b,app,dst,pref,base,auth), In(<dst,ack>) ]
-  --[ Accepted(a,b,app,auth,m,$obs,ack), Opened(m) ]->
-  [ !Session('A','B',m,dst,a2b(m),b2a(m)), InitialReply(m,~token) ]
+  [ WaitAck(a,b,app,dst,obs,c,k,~e), In(<dst,ack(m,pref,cte,t)>) ]
+  --[ Accepted(a,b,app,obs,c,k,pk(~e),m), Opened(m), TokenReceived(t) ]->
+  [ !Session('A','B',m,dst,a2b(m),b2a(m)), InitialReply(m,t) ]

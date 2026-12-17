@@ -107,7 +107,7 @@ impl Client {
         self.sid
     }
 
-    /// The initiator address authenticated in the responder's ACK.
+    /// The initiator address authenticated in the responder's challenge.
     pub fn observed_addr(&self) -> SocketAddr {
         self.observed
     }
@@ -154,21 +154,16 @@ async fn negotiate(
                 break;
             };
             let challenge = &buf[..size?];
-            let Some(Packet::Challenge {
-                nonce: echoed,
-                cookie,
-                ct,
-            }) = Packet::parse(challenge)
-            else {
+            let Some(packet @ Packet::Challenge { .. }) = Packet::parse(challenge) else {
                 continue;
             };
-            if echoed != &attempt.nonce {
-                continue;
-            }
             if Instant::now() >= auth_deadline {
                 break;
             }
-            let pending = attempt.answer(cookie, ct);
+            let Some(pending) = attempt.answer(packet) else {
+                continue;
+            };
+            drop(attempt);
             let challenge = challenge.to_vec();
             if let Some(established) =
                 confirm(socket, &pending, remote, &challenge, auth_deadline, buf).await?
@@ -183,7 +178,7 @@ async fn negotiate(
 
 async fn confirm(
     socket: &UdpSocket,
-    pending: &Pending<'_>,
+    pending: &Pending,
     remote: SocketAddr,
     challenge: &[u8],
     deadline: Instant,

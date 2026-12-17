@@ -1,81 +1,41 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="720" height="382" viewBox="0 0 720 382" role="img" aria-labelledby="title description">
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="148" viewBox="0 0 720 148" role="img" aria-labelledby="title description">
   <title id="title">ACK packet layout</title>
-  <desc id="description">ACK from B to A, 1,212 bytes. Version, Type, Cookie_Prefix, Nonce_ACK, Ciphertext and Tag start at offsets 0, 1, 2, 18, 42 and 1196. The 1,154-byte plaintext contains ct_A, Observed_Addr, Token and Server_MAC at offsets 0, 1088, 1106 and 1122. Observed_Addr contains 16 IP address bytes followed by a two-byte big-endian UDP port.</desc>
-  <rect width="720" height="382" rx="8" fill="#ffffff"/>
-  <rect x="28" y="12" width="124" height="32" rx="6" fill="#354d82"/>
-  <text x="90" y="34" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="17" fill="#ffffff" font-weight="bold">ACK</text>
+  <desc id="description">ACK, B → A, 834 bytes. Version at 0, Type at 1, Cookie_Prefix at 2, ct_E at 18, Token at 786, Server_MAC at 802.</desc>
+  <rect x="0" y="0" width="720" height="148" rx="8" fill="#ffffff" stroke="none"/>
+  <rect x="28" y="12" width="124" height="32" rx="6" fill="#354d82" stroke="none"/>
+  <text x="90" y="34" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="17" fill="white" font-weight="bold">ACK</text>
   <text x="166" y="33" text-anchor="start" font-family="Helvetica, sans-serif" font-size="16" fill="#354d82" font-weight="bold">B → A</text>
-  <text x="692" y="33" text-anchor="end" font-family="Helvetica, sans-serif" font-size="16" fill="#172f40">1,212 bytes</text>
-  <rect x="28" y="78" width="86" height="56" fill="#e5ecef" stroke="#91a1ac"/>
+  <text x="692" y="33" text-anchor="end" font-family="Helvetica, sans-serif" font-size="16" fill="#172f40">834 bytes</text>
+  <rect x="28" y="78" width="84" height="56" rx="0" fill="#e5ecef" stroke="#91a1ac"/>
   <path d="M28 73 v5" stroke="#647985"/>
   <text x="28" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">0</text>
-  <text x="71" y="101" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Version</text>
-  <text x="71" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">0x01 · 1 B</text>
-  <rect x="114" y="78" width="82" height="56" fill="#e5ecef" stroke="#91a1ac"/>
-  <path d="M114 73 v5" stroke="#647985"/>
-  <text x="114" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">1</text>
-  <text x="155" y="101" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Type</text>
-  <text x="155" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">0x04 · 1 B</text>
-  <rect x="196" y="78" width="144" height="56" fill="#f0f4fb" stroke="#91a1ac"/>
+  <text x="70" y="100" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Version</text>
+  <text x="70" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">0x01 · 1 B</text>
+  <rect x="112" y="78" width="84" height="56" rx="0" fill="#e5ecef" stroke="#91a1ac"/>
+  <path d="M112 73 v5" stroke="#647985"/>
+  <text x="112" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">1</text>
+  <text x="154" y="100" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Type</text>
+  <text x="154" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">0x04 · 1 B</text>
+  <rect x="196" y="78" width="146" height="56" rx="0" fill="#f0f4fb" stroke="#91a1ac"/>
   <path d="M196 73 v5" stroke="#647985"/>
   <text x="196" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">2</text>
-  <text x="268" y="101" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Cookie_Prefix</text>
-  <text x="268" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">16 B</text>
-  <rect x="340" y="78" width="118" height="56" fill="#f0f4fb" stroke="#91a1ac"/>
-  <path d="M340 73 v5" stroke="#647985"/>
-  <text x="340" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">18</text>
-  <text x="399" y="101" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Nonce_ACK</text>
-  <text x="399" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">24 B</text>
-  <rect x="458" y="78" width="144" height="56" fill="#f0f4fb" stroke="#91a1ac"/>
-  <path d="M458 73 v5" stroke="#647985"/>
-  <text x="458" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">42</text>
-  <text x="530" y="101" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Ciphertext</text>
-  <text x="530" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">1,154 B</text>
-  <rect x="602" y="78" width="90" height="56" fill="#f0f4fb" stroke="#91a1ac"/>
-  <path d="M602 73 v5" stroke="#647985"/>
-  <text x="602" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">1196</text>
-  <text x="647" y="101" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Tag</text>
-  <text x="647" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">16 B</text>
+  <text x="269" y="100" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Cookie_Prefix</text>
+  <text x="269" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">16 B</text>
+  <rect x="342" y="78" width="130" height="56" rx="0" fill="#f0f4fb" stroke="#91a1ac"/>
+  <path d="M342 73 v5" stroke="#647985"/>
+  <text x="342" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">18</text>
+  <text x="407" y="100" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">ct_E</text>
+  <text x="407" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">768 B</text>
+  <rect x="472" y="78" width="93" height="56" rx="0" fill="#f0f4fb" stroke="#91a1ac"/>
+  <path d="M472 73 v5" stroke="#647985"/>
+  <text x="472" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">786</text>
+  <text x="518" y="100" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Token</text>
+  <text x="518" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">16 B</text>
+  <rect x="565" y="78" width="127" height="56" rx="0" fill="#f0f4fb" stroke="#91a1ac"/>
+  <path d="M565 73 v5" stroke="#647985"/>
+  <text x="565" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">802</text>
+  <text x="628" y="100" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Server_MAC</text>
+  <text x="628" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">32 B</text>
   <path d="M692 73 v5" stroke="#647985"/>
-  <text x="692" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">1212</text>
-  <text x="28" y="169" text-anchor="start" font-family="Helvetica, sans-serif" font-size="15" fill="#354d82" font-weight="bold">ACK plaintext</text>
-  <text x="692" y="169" text-anchor="end" font-family="Helvetica, sans-serif" font-size="13" fill="#405969">Offsets within the plaintext</text>
-  <rect x="28" y="195" width="170" height="56" fill="#f0f4fb" stroke="#91a1ac"/>
-  <path d="M28 190 v5" stroke="#647985"/>
-  <text x="28" y="186" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">0</text>
-  <text x="113" y="218" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">ct_A</text>
-  <text x="113" y="238" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">1,088 B</text>
-  <rect x="198" y="195" width="184" height="56" fill="#f0f4fb" stroke="#91a1ac"/>
-  <path d="M198 190 v5" stroke="#647985"/>
-  <text x="198" y="186" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">1088</text>
-  <text x="290" y="218" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Observed_Addr</text>
-  <text x="290" y="238" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">18 B</text>
-  <rect x="382" y="195" width="134" height="56" fill="#f0f4fb" stroke="#91a1ac"/>
-  <path d="M382 190 v5" stroke="#647985"/>
-  <text x="382" y="186" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">1106</text>
-  <text x="449" y="218" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Token</text>
-  <text x="449" y="238" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">16 B</text>
-  <rect x="516" y="195" width="176" height="56" fill="#f0f4fb" stroke="#91a1ac"/>
-  <path d="M516 190 v5" stroke="#647985"/>
-  <text x="516" y="186" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">1122</text>
-  <text x="604" y="218" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Server_MAC</text>
-  <text x="604" y="238" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">32 B</text>
-  <path d="M692 190 v5" stroke="#647985"/>
-  <text x="692" y="186" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">1154</text>
-  <g transform="translate(0 117)">
-    <text x="28" y="169" text-anchor="start" font-family="Helvetica, sans-serif" font-size="15" fill="#354d82" font-weight="bold">Observed_Addr layout</text>
-    <text x="692" y="169" text-anchor="end" font-family="Helvetica, sans-serif" font-size="13" fill="#405969">Offsets within Observed_Addr</text>
-    <rect x="28" y="195" width="390" height="56" fill="#f0f4fb" stroke="#91a1ac"/>
-    <path d="M28 190 v5" stroke="#647985"/>
-    <text x="28" y="186" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">0</text>
-    <text x="223" y="218" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">IPv6 / IPv4-mapped IPv6</text>
-    <text x="223" y="238" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">16 B</text>
-    <rect x="418" y="195" width="274" height="56" fill="#f0f4fb" stroke="#91a1ac"/>
-    <path d="M418 190 v5" stroke="#647985"/>
-    <text x="418" y="186" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">16</text>
-    <text x="555" y="218" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">UDP port</text>
-    <text x="555" y="238" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">2 B · big-endian</text>
-    <path d="M692 190 v5" stroke="#647985"/>
-    <text x="692" y="186" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">18</text>
-  </g>
+  <text x="692" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">834</text>
 </svg>

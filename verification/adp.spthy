@@ -1,141 +1,62 @@
 theory ADP_v1
 begin
 #include "handshake.inc"
-#include "data.inc"
-#include "confirmation.inc"
 
 lemma honest_exchange:
   exists-trace
-  "Ex a b app auth m addr ack cookie ck msg cte token p n key #d #f #s #j #i #l #r.
-     Issued(b,app,addr,cookie,ck,msg,cte)@f
-     & SentFields(auth,msg,cte,cookie)@s & SentAuth(a,b,app,auth)@s
-     & Answered(a,b,app,auth,m,addr,ack)@j & UsedCookie(b,app,addr,cookie,ck)@j
-     & Accepted(a,b,app,auth,m,addr,ack)@i
-     & Sent('A','B',m,'pong',n,token,p)@l
-     & Received('A','B',m,'pong',n,token,p,key)@r & Confirmed(m,'pong')@r
-     & Retried(b,addr,auth,m,ack)@d & j < d & d < i
-     & f < s & s < j & j < i & i < l & l < r & not (a = b)
-     & not (Ex u #t. StaticLeak(u)@t)
-     & not (Ex u k #t. CookieLeak(u,k)@t)"
+  "Ex a b app src c k epk m ck msg request reply #s #h #g #j #i #r.
+    Started(a,b,app,msg)@s & Challenged(msg,c)@h & Issued(a,b,app,src,c,k,ck)@h
+    & AnsweredChallenge(msg,c)@g & SentAuth(a,b,app,src,c,k,epk)@g
+    & Admitted(a,b,app,src,c,k,epk,m)@j & UsedCookie(b,app,src,c,ck)@j
+    & Answered(b,src,request,m,reply)@j & Retried(b,src,request,m,reply)@r
+    & j < r & r < i & Accepted(a,b,app,src,c,k,epk,m)@i
+    & s < h & h < g & g < j & j < i & not (a = b)
+    & not (Ex who #z. StaticLeak(who)@z)
+    & not (Ex who #z. GuardLeak(who)@z)
+    & not (Ex who key #z. CookieLeak(who,key)@z)"
+
+// Both static keys can reveal the early key after an honest exchange.
+// The traffic secrecy invariant below covers this execution too.
+lemma late_static_disclosure:
+  exists-trace
+  "Ex a b app src c k epk m ck msg #s #h #g #j #i #x #y #u.
+    Started(a,b,app,msg)@s & Challenged(msg,c)@h & Issued(a,b,app,src,c,k,ck)@h
+    & AnsweredChallenge(msg,c)@g & SentAuth(a,b,app,src,c,k,epk)@g
+    & Admitted(a,b,app,src,c,k,epk,m)@j & UsedCookie(b,app,src,c,ck)@j
+    & Accepted(a,b,app,src,c,k,epk,m)@i
+    & s < h & h < g & g < j & j < i & not (a = b)
+    & StaticLeak(a)@x & StaticLeak(b)@y & i < x & i < y & x < u & y < u & K(k)@u
+    & not (Ex who #z. StaticLeak(who)@z & z < i)
+    & not (Ex who #z. GuardLeak(who)@z)
+    & not (Ex who key #z. CookieLeak(who,key)@z)"
+
+lemma reference_key_used_once:
+  "All msg k nr msg2 nr2 #i #j.
+     ReferenceKeys(msg,k,nr)@i & ReferenceKeys(msg2,k,nr2)@j ==> #i = #j"
+
+lemma accepted_once:
+  "All a b app src c k epk m m2 #i #j. Accepted(a,b,app,src,c,k,epk,m)@i
+     & Accepted(a,b,app,src,c,k,epk,m2)@j ==> #i = #j"
+
+lemma unique_initiation:
+  "All a b app src c k epk #i #j. SentAuth(a,b,app,src,c,k,epk)@i
+     & SentAuth(a,b,app,src,c,k,epk)@j ==> #i = #j"
+
+lemma joint_cookie_compromise:
+  exists-trace
+  "Ex a b app src c ck epk m #x #y #i. Admitted(a,b,app,src,c,'forged',epk,m)@i
+     & epk = pk('forged-key') & UsedCookie(b,app,src,c,ck)@i & CookieLeak(b,ck)@x & GuardLeak(b)@y
+     & x < i & y < i & not (a = b)
+     & not (Ex u v ap ad cookie k epoch #s. Issued(u,v,ap,ad,cookie,k,epoch)@s)
+     & not (Ex u #s. StaticLeak(u)@s)"
 
 lemma reference_disclosure:
   exists-trace
-  "Ex a b app auth m addr ack cookie ck msg cte token p n key kr nr ka #x #y #u #f #s #j #i #l #r.
-     Issued(b,app,addr,cookie,ck,msg,cte)@f
-     & SentFields(auth,msg,cte,cookie)@s & SentAuth(a,b,app,auth)@s
-     & Answered(a,b,app,auth,m,addr,ack)@j & UsedCookie(b,app,addr,cookie,ck)@j
-     & ReferenceKeys(auth,kr,nr,ka)@s
-     & Accepted(a,b,app,auth,m,addr,ack)@i
-     & Sent('A','B',m,'pong',n,token,p)@l
-     & Received('A','B',m,'pong',n,token,p,key)@r & Confirmed(m,'pong')@r
-     & f < s & s < j & j < i & i < l & l < r & not (a = b)
-     & StaticLeak(b)@x & CookieLeak(b,ck)@y & r < x & r < y
-     & K(<kr,nr,ka>)@u & x < u & y < u
-     & not (Ex p #t. StaticLeak(p)@t & not (#t = #x))
-     & not (Ex p k #t. CookieLeak(p,k)@t & not (#t = #y))"
-
-lemma traffic_disclosure:
-  exists-trace
-  "Ex a b app auth m addr ack cookie ck msg cte token p n key kr nr ka #x #y #z #u #f #s #j #i #l #r.
-     Issued(b,app,addr,cookie,ck,msg,cte)@f
-     & SentFields(auth,msg,cte,cookie)@s & SentAuth(a,b,app,auth)@s
-     & Answered(a,b,app,auth,m,addr,ack)@j & UsedCookie(b,app,addr,cookie,ck)@j
-     & ReferenceKeys(auth,kr,nr,ka)@s
-     & Accepted(a,b,app,auth,m,addr,ack)@i
-     & Sent('A','B',m,'pong',n,token,p)@l
-     & Received('A','B',m,'pong',n,token,p,key)@r & Confirmed(m,'pong')@r
-     & f < s & s < j & j < i & i < l & l < r & not (a = b)
-     & StaticLeak(b)@x & CookieLeak(b,ck)@y & StaticLeak(a)@z
-     & r < x & r < y & r < z & x < u & y < u & z < u
-     & K(<a2b(m),b2a(m)>)@u
-     & not (Ex p #t. StaticLeak(p)@t & not (#t = #x) & not (#t = #z))
-     & not (Ex p k #t. CookieLeak(p,k)@t & not (#t = #y))"
-
-lemma auth_is_not_confirmation:
-  exists-trace
-  "Ex a b app auth m addr ack cookie ck msg cte pub ref #f #j.
-     Issued(b,app,addr,cookie,ck,msg,cte)@f
-     & Answered(a,b,app,auth,m,addr,ack)@j & UsedCookie(b,app,addr,cookie,ck)@j
-     & msg = <'init',target16(app,b),'nonce',pk('attacker')>
-     & auth = <<'auth',cookie,aenc('attacker-coins',pub)>,ref> & b = h(pub)
-     & f < j & not (a = b)
-     & not (Ex u v ap packet #s. SentAuth(u,v,ap,packet)@s)
-     & not (Ex k #r. Confirmed(m,k)@r)
-     & not (Ex u #t. StaticLeak(u)@t)
-     & not (Ex u k #t. CookieLeak(u,k)@t)"
-
-// The attacker can mint a cookie for an address B never challenged.
-lemma cookie_compromise_bypasses_address:
-  exists-trace
-  "Ex b app addr cookie ck #i #j.
-     CookieLeak(b,ck)@i & UsedCookie(b,app,addr,cookie,ck)@j & i < j
-     & not (Ex u s msg cte #h. Issued(b,u,s,cookie,ck,msg,cte)@h)
-     & not (Ex u msg cte c key #h. Issued(b,u,addr,c,key,msg,cte)@h)
-     & not (Ex p #k. StaticLeak(p)@k)"
-
-lemma reference_key_used_once:
-  "All auth k nr ka auth2 nr2 ka2 #i #j.
-     ReferenceKeys(auth,k,nr,ka)@i & ReferenceKeys(auth2,k,nr2,ka2)@j ==> #i = #j"
-
-lemma unique_initiation:
-  "All a b app auth a2 b2 app2 #i #j.
-     SentAuth(a,b,app,auth)@i & SentAuth(a2,b2,app2,auth)@j ==> #i = #j"
-
-lemma accepted_once:
-  "All a b app auth m src ack m2 src2 ack2 #i #j.
-     Accepted(a,b,app,auth,m,src,ack)@i
-     & Accepted(a,b,app,auth,m2,src2,ack2)@j ==> #i = #j"
-
-lemma confirmed_once:
-  "All m k k2 #i #j. Confirmed(m,k)@i & Confirmed(m,k2)@j ==> #i = #j"
-
-#include "security.inc"
-
-lemma initiator_key_confirmation:
-  "All a b app auth m src ack #i. Accepted(a,b,app,auth,m,src,ack)@i ==>
-     (Ex #s #j. SentAuth(a,b,app,auth)@s & Answered(a,b,app,auth,m,src,ack)@j
-         & s < j & j < i)
-     | (Ex #x. StaticLeak(b)@x & x < i)"
-
-lemma initiator_transcript:
-  "All a b app auth m src ack #i. Accepted(a,b,app,auth,m,src,ack)@i ==>
-     (Ex msg cte cookie ck #h #s #j.
-         Issued(b,app,src,cookie,ck,msg,cte)@h & SentFields(auth,msg,cte,cookie)@s
-         & UsedCookie(b,app,src,cookie,ck)@j & Answered(a,b,app,auth,m,src,ack)@j
-         & h < s & s < j & j < i)
-     | (Ex #x. StaticLeak(b)@x & x < i)
-     | (Ex cookie ck #j #x. UsedCookie(b,app,src,cookie,ck)@j
-          & Answered(a,b,app,auth,m,src,ack)@j & CookieLeak(b,ck)@x & x < j & j < i)"
-
-lemma responder_transcript:
-  "All a b app auth m src ack cookie ck kind #j #i.
-     Answered(a,b,app,auth,m,src,ack)@j & UsedCookie(b,app,src,cookie,ck)@j
-     & Confirmed(m,kind)@i ==>
-     (Ex msg cte #h #s #l.
-         Issued(b,app,src,cookie,ck,msg,cte)@h & SentFields(auth,msg,cte,cookie)@s
-         & Accepted(a,b,app,auth,m,src,ack)@l & h < s & s < j & j < l & l < i)
-     | (Ex #x. StaticLeak(a)@x & x < i)
-     | (Ex #x. CookieLeak(b,ck)@x & x < j)"
-
-// Local acceptance alone suffices. Distinguish impersonation before
-// acceptance from subsequent disclosure of a matching session's keys.
-lemma initiator_accepted_secrecy:
-  "All a b app auth m src ack t #i #u.
-     Accepted(a,b,app,auth,m,src,ack)@i
-     & K(t)@u & (t = a2b(m) | t = b2a(m)) ==>
-     (Ex #x. StaticLeak(b)@x & x < i)
-     | (Ex cookie ck #j #x #y #z.
-          Answered(a,b,app,auth,m,src,ack)@j & UsedCookie(b,app,src,cookie,ck)@j
-          & StaticLeak(a)@x & StaticLeak(b)@y & CookieLeak(b,ck)@z
-          & j < i & x < u & y < u & z < u)"
-
-lemma responder_confirmed_secrecy:
-  "All a b app auth m src ack cookie ck kind t #j #i #u.
-     Answered(a,b,app,auth,m,src,ack)@j & UsedCookie(b,app,src,cookie,ck)@j
-     & Confirmed(m,kind)@i & K(t)@u & (t = a2b(m) | t = b2a(m)) ==>
-     (Ex #x. StaticLeak(a)@x & x < i)
-     | (Ex #x #y #z. StaticLeak(a)@x & StaticLeak(b)@y & CookieLeak(b,ck)@z
-          & x < u & y < u & z < u)"
+  "Ex a b app msg kr nr #s #x #y. Started(a,b,app,msg)@s & ReferenceKeys(msg,kr,nr)@s
+    & StaticLeak(b)@x & K(<kr,nr>)@y & s < x & x < y & not (a = b)
+    & not (Ex who #j. StaticLeak(who)@j & not (#j = #x))
+    & not (Ex who key #j. CookieLeak(who,key)@j)
+    & not (Ex who #j. GuardLeak(who)@j)"
 
 // Every insert preserves all entries already present in the epoch.
 // Resolve the induction hypothesis and the linear table before the KEMs.
@@ -146,7 +67,7 @@ prio:
 prio:
   regex "Spent\( "
 
-lemma cache_grows [use_induction,reuse,heuristic={table}]:
+lemma cache_grows [use_induction, reuse, heuristic={table}]:
   "All ck x xs y ys #i #j. Insert(ck,x,xs)@i & Insert(ck,y,ys)@j & i < j
      ==> (Ex zs. ys = (zs ++ x))"
 
@@ -155,9 +76,64 @@ lemma cookie_consumed_once [reuse]:
      UsedCookie(b,app,src,c,ck)@i & UsedCookie(b,app2,src2,c,ck2)@j ==> #i = #j"
 
 lemma retry_same_master:
-  "All b addr auth m ack #r. Retried(b,addr,auth,m,ack)@r ==>
-     (Ex a app #i. Answered(a,b,app,auth,m,addr,ack)@i & i < r)
-     & (All a app m2 ack2 #j. Answered(a,b,app,auth,m2,addr,ack2)@j
-         ==> m = m2 & ack = ack2)"
+  "All b addr request m reply #r. Retried(b,addr,request,m,reply)@r ==>
+    (Ex #i. Answered(b,addr,request,m,reply)@i & i < r)
+    & (All m2 reply2 #j. Answered(b,addr,request,m2,reply2)@j ==> m = m2 & reply = reply2)"
+
+#include "forward.inc"
+#include "security.inc"
+
+// An address check alone cannot justify allocating a pending session.
+lemma authenticated_allocation [heuristic={keys}, hide_lemma=responder_agreement, hide_lemma=challenge_transcript]:
+  "All m #i. Allocated(m)@i ==>
+    (Ex a b app src c k epk ck. Admitted(a,b,app,src,c,k,epk,m)@i
+       & UsedCookie(b,app,src,c,ck)@i
+       & (((Ex #h. Issued(a,b,app,src,c,k,ck)@h & h < i)
+           & ((Ex #s. SentAuth(a,b,app,src,c,k,epk)@s & s < i)
+              | (Ex #x. StaticLeak(a)@x & x < i)))
+          | ((Ex #x. CookieLeak(b,ck)@x & x < i) & (Ex #y. GuardLeak(b)@y & y < i))))"
+
+lemma acceptance_requires_auth [reuse, hide_lemma=initiator_agreement,
+    hide_lemma=challenge_transcript]:
+  "All a b app src c k epk m #i. Accepted(a,b,app,src,c,k,epk,m)@i ==>
+     (Ex #s. SentAuth(a,b,app,src,c,k,epk)@s & s < i)"
+
+lemma initiator_accepted_secrecy [hide_lemma=master_source,
+    hide_lemma=responder_agreement, hide_lemma=challenge_transcript, hide_lemma=cookie_binding,
+    hide_lemma=initiator_early_secret, hide_lemma=early_secret_source]:
+  "All a b app src c k epk m t #i #u. Accepted(a,b,app,src,c,k,epk,m)@i
+     & K(t)@u & (t = m | t = a2b(m) | t = b2a(m)) ==>
+       (Ex #x. StaticLeak(b)@x & x < i)
+       | (Ex ck #h #x #y. Issued(a,b,app,src,c,k,ck)@h
+            & CookieLeak(b,ck)@x & GuardLeak(b)@y & x < i & y < i)"
+
+lemma responder_key_secrecy [hide_lemma=master_source,
+    hide_lemma=challenge_transcript, hide_lemma=cookie_binding,
+    hide_lemma=initiator_early_secret, hide_lemma=early_secret_source]:
+  "All a b app src c k epk m ck #j #u. Admitted(a,b,app,src,c,k,epk,m)@j
+     & UsedCookie(b,app,src,c,ck)@j & KU(m)@u ==>
+       (Ex #x. StaticLeak(a)@x & x < j)
+       | ((Ex #x. CookieLeak(b,ck)@x & x < j) & (Ex #y. GuardLeak(b)@y & y < j))"
+
+// Agreement on the full exchange, including the challenge observed by A.
+lemma initiator_transcript [hide_lemma=responder_agreement, hide_lemma=cookie_binding]:
+  "All a b app src c k epk m #i. Accepted(a,b,app,src,c,k,epk,m)@i ==>
+     (Ex msg ck #h #s #j.
+        Issued(a,b,app,src,c,k,ck)@h & Challenged(msg,c)@h
+        & AnsweredChallenge(msg,c)@s & SentAuth(a,b,app,src,c,k,epk)@s
+        & Admitted(a,b,app,src,c,k,epk,m)@j & h < s & s < j & j < i)
+     | (Ex #x. StaticLeak(b)@x & x < i)
+     | (Ex ck #h #x #y. Issued(a,b,app,src,c,k,ck)@h
+         & CookieLeak(b,ck)@x & GuardLeak(b)@y & x < i & y < i)"
+
+lemma responder_transcript [hide_lemma=challenge_transcript]:
+  "All a b app src c k epk m ck #j. Admitted(a,b,app,src,c,k,epk,m)@j
+     & UsedCookie(b,app,src,c,ck)@j ==>
+     (Ex msg #h #s.
+        Issued(a,b,app,src,c,k,ck)@h & Challenged(msg,c)@h
+        & AnsweredChallenge(msg,c)@s & SentAuth(a,b,app,src,c,k,epk)@s
+        & h < s & s < j)
+     | (Ex #x. StaticLeak(a)@x & x < j)
+     | ((Ex #x. CookieLeak(b,ck)@x & x < j) & (Ex #y. GuardLeak(b)@y & y < j))"
 
 end

@@ -1,74 +1,56 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="680" height="738" viewBox="0 0 680 738" role="img" aria-labelledby="title description">
-  <title id="title">ADP handshake with an encrypted identity reference</title>
-  <desc id="description">A sends a single Target_Hint for the application and B, Nonce_A and epk_A in INIT. B checks the hint and returns CHALLENGE. A sends one AUTH datagram containing an encrypted 16-byte reference. B looks up A’s public key and encapsulates to it in ACK. After two round trips A sends DATA or PONG. B authenticates A on receipt of the first valid packet.</desc>
-  <rect width="680" height="738" rx="8" fill="#ffffff"/>
-  <path d="M92 46 V690 M588 46 V690" fill="none" stroke="#91a1ac" stroke-dasharray="4 5"/>
-
-  <g font-family="Helvetica, sans-serif" font-size="16" font-weight="bold" text-anchor="middle" fill="#ffffff">
-    <rect x="20" y="12" width="144" height="34" rx="6" fill="#155e63"/>
-    <text x="92" y="35">Initiator A</text>
-    <rect x="516" y="12" width="144" height="34" rx="6" fill="#354d82"/>
-    <text x="588" y="35">Responder B</text>
-  </g>
-
-  <g font-family="Menlo, monospace" font-size="14" text-anchor="middle" fill="#172f40">
-    <g transform="translate(0 70)">
-      <text x="340" font-size="15" font-weight="bold">1. INIT (1,218 B)</text>
-      <text x="340" y="20">Target_Hint || Nonce_A || epk_A</text>
-      <path d="M92 31 H588" stroke="#294858" stroke-width="2"/>
-      <path d="M588 31 l-11 -5 v10 z" fill="#294858"/>
-    </g>
-    <g transform="translate(0 180)">
-      <text x="340" font-size="15" font-weight="bold">2. CHALLENGE (1,210 B)</text>
-      <text x="340" y="20">Nonce_A || Cookie || ct_E</text>
-      <path d="M588 31 H92" stroke="#294858" stroke-width="2"/>
-      <path d="M92 31 l11 -5 v10 z" fill="#294858"/>
-    </g>
-    <g transform="translate(0 316)">
-      <text x="340" font-size="15" font-weight="bold">3. AUTH (1,226 B)</text>
-      <text x="340" y="20">Cookie || ct_B || {Identity_Ref}</text>
-      <path d="M92 31 H588" stroke="#294858" stroke-width="2"/>
-      <path d="M588 31 l-11 -5 v10 z" fill="#294858"/>
-    </g>
-    <g transform="translate(0 476)">
-      <text x="340" font-size="15" font-weight="bold">4. ACK (1,212 B)</text>
-      <text x="340" y="20">{ct_A || Observed_Addr || Token || Server_MAC}</text>
-      <path d="M588 31 H92" stroke="#294858" stroke-width="2"/>
-      <path d="M92 31 l11 -5 v10 z" fill="#294858"/>
-    </g>
-    <g transform="translate(0 653)">
-      <text x="340" font-size="15" font-weight="bold">5. DATA or PONG</text>
-      <text x="340" y="20">{Application data} or {Token}</text>
-      <path d="M92 31 H588" stroke="#294858" stroke-width="2"/>
-      <path d="M588 31 l-11 -5 v10 z" fill="#294858"/>
-    </g>
-  </g>
-
-  <g font-family="Helvetica, sans-serif" font-size="14" text-anchor="middle" fill="#172f40">
-    <rect x="364" y="112" width="296" height="42" rx="6" fill="#fff5dc" stroke="#bc9950"/>
-    <text x="512" y="129">Check Target_Hint. Encapsulate to epk_A.</text>
-    <text x="512" y="146">Derive k_E. Seal k_E and T_E in Cookie.</text>
-
-    <rect x="20" y="223" width="296" height="30" rx="6" fill="#eff8f6" stroke="#8ab9b5"/>
-    <text x="168" y="243">A recovers ss_E and encapsulates to B.</text>
-    <rect x="20" y="259" width="296" height="32" rx="6" fill="#fff5dc" stroke="#bc9950"/>
-    <text x="168" y="280">Derive the reference and ACK keys.</text>
-
-    <rect x="364" y="359" width="296" height="58" rx="6" fill="#f0f4fb" stroke="#a4b4d2"/>
-    <text x="512" y="376">B opens Cookie and decapsulates ct_B.</text>
-    <text x="512" y="393">Decrypt Identity_Ref and look up pk_A.</text>
-    <text x="512" y="410">Encapsulate to pk_A.</text>
-    <rect x="364" y="423" width="296" height="30" rx="6" fill="#fff5dc" stroke="#bc9950"/>
-    <text x="512" y="443">Derive master, traffic keys and SID.</text>
-
-    <rect x="20" y="518" width="296" height="30" rx="6" fill="#eff8f6" stroke="#8ab9b5"/>
-    <text x="168" y="538">A opens ACK and decapsulates ct_A.</text>
-    <rect x="20" y="554" width="296" height="30" rx="6" fill="#fff5dc" stroke="#bc9950"/>
-    <text x="168" y="574">Derive master, traffic keys and SID.</text>
-    <rect x="20" y="590" width="296" height="36" rx="6" fill="#eff8f6" stroke="#8ab9b5"/>
-    <text x="168" y="613">After 2 RTT, A verifies Server_MAC.</text>
-
-    <rect x="364" y="694" width="296" height="32" rx="6" fill="#f0f4fb" stroke="#a4b4d2"/>
-    <text x="512" y="715">B authenticates A and can reply.</text>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="770" viewBox="0 0 680 770" role="img" aria-labelledby="title description">
+  <title id="title">ADP handshake and first application data</title>
+  <desc id="description">A and B use static ML-KEM-768 keys in INIT and CHALLENGE. In AUTH, B verifies A’s identity, address and ephemeral ML-KEM-512 public key before allocating state. ACK carries the ephemeral ciphertext. Flight five shows a full 1,232-byte DATA datagram carrying 1,174 application bytes. An idle A sends PONG instead.</desc>
+  <rect x="0" y="0" width="680" height="770" rx="8" fill="#ffffff" stroke="none"/>
+  <path d="M92 46 V754 M588 46 V754" fill="none" stroke="#91a1ac" stroke-dasharray="4 5"/>
+  <rect x="20" y="12" width="144" height="34" rx="6" fill="#155e63" stroke="none"/>
+  <text x="92" y="35" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="16" fill="white" font-weight="bold">Initiator A</text>
+  <rect x="516" y="12" width="144" height="34" rx="6" fill="#354d82" stroke="none"/>
+  <text x="588" y="35" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="16" fill="white" font-weight="bold">Responder B</text>
+  <text x="340" y="70" text-anchor="middle" font-family="Menlo, monospace" font-size="15" fill="#172f40" font-weight="bold">1. INIT  (1,232 B)</text>
+  <text x="340" y="90" text-anchor="middle" font-family="Menlo, monospace" font-size="13" fill="#172f40">Target_Hint || Nonce_A || ct_B || ZeroPad || {Identity_Ref}</text>
+  <path d="M92 101 H588" stroke="#294858" stroke-width="2"/>
+  <path d="M588 101 l-11 -5 v10 z" fill="#294858"/>
+  <rect x="354" y="110" width="306" height="48" rx="6" fill="#f0f4fb" stroke="#a4b4d2"/>
+  <text x="507" y="130" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="14" fill="#172f40">Open the reference and encapsulate to A.</text>
+  <text x="507" y="147" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="14" fill="#172f40">Retain no per-attempt state.</text>
+  <rect x="354" y="164" width="306" height="31" rx="6" fill="#fff5dc" stroke="#bc9950"/>
+  <text x="507" y="184" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="14" fill="#172f40">Derive k and seal Cookie.</text>
+  <text x="340" y="219" text-anchor="middle" font-family="Menlo, monospace" font-size="15" fill="#172f40" font-weight="bold">2. CHALLENGE  (1,228 B)</text>
+  <text x="340" y="239" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40">Cookie || {ct_A || Observed_Addr}</text>
+  <path d="M588 250 H92" stroke="#294858" stroke-width="2"/>
+  <path d="M92 250 l11 -5 v10 z" fill="#294858"/>
+  <rect x="20" y="259" width="306" height="48" rx="6" fill="#eff8f6" stroke="#8ab9b5"/>
+  <text x="173" y="279" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="14" fill="#172f40">Verify the challenge and decapsulate ct_A.</text>
+  <text x="173" y="296" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="14" fill="#172f40">Generate a fresh ML-KEM-512 key pair.</text>
+  <rect x="20" y="313" width="306" height="31" rx="6" fill="#fff5dc" stroke="#bc9950"/>
+  <text x="173" y="333" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="14" fill="#172f40">Derive k and authenticate epk_A.</text>
+  <text x="340" y="369" text-anchor="middle" font-family="Menlo, monospace" font-size="15" fill="#172f40" font-weight="bold">3. AUTH  (938 B)</text>
+  <text x="340" y="389" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40">Cookie || epk_A || Client_MAC</text>
+  <path d="M92 400 H588" stroke="#294858" stroke-width="2"/>
+  <path d="M588 400 l-11 -5 v10 z" fill="#294858"/>
+  <rect x="354" y="409" width="306" height="48" rx="6" fill="#f0f4fb" stroke="#a4b4d2"/>
+  <text x="507" y="429" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="14" fill="#172f40">Verify A, the source endpoint and epk_A.</text>
+  <text x="507" y="446" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="14" fill="#172f40">Allocate state and encapsulate to epk_A.</text>
+  <rect x="354" y="463" width="306" height="31" rx="6" fill="#fff5dc" stroke="#bc9950"/>
+  <text x="507" y="483" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="14" fill="#172f40">Derive master, SID and traffic keys.</text>
+  <text x="340" y="518" text-anchor="middle" font-family="Menlo, monospace" font-size="15" fill="#172f40" font-weight="bold">4. ACK  (834 B)</text>
+  <text x="340" y="538" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40">Cookie_Prefix || ct_E || Token || Server_MAC</text>
+  <path d="M588 549 H92" stroke="#294858" stroke-width="2"/>
+  <path d="M92 549 l11 -5 v10 z" fill="#294858"/>
+  <rect x="20" y="558" width="306" height="31" rx="6" fill="#eff8f6" stroke="#8ab9b5"/>
+  <text x="173" y="578" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="14" fill="#172f40">Decapsulate ct_E with esk_A.</text>
+  <rect x="20" y="595" width="306" height="48" rx="6" fill="#fff5dc" stroke="#bc9950"/>
+  <text x="173" y="615" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="14" fill="#172f40">Derive master, SID and traffic keys.</text>
+  <text x="173" y="632" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="14" fill="#172f40">Verify Server_MAC and accept B.</text>
+  <text x="340" y="668" text-anchor="middle" font-family="Menlo, monospace" font-size="15" fill="#172f40" font-weight="bold">5. DATA  (full-size example, 1,232 B)</text>
+  <text x="340" y="688" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40">SID || Nonce || {1,174 B of application data}</text>
+  <path d="M92 699 H588" stroke="#294858" stroke-width="2"/>
+  <path d="M588 699 l-11 -5 v10 z" fill="#294858"/>
+  <rect x="20" y="708" width="306" height="48" rx="6" fill="#eff8f6" stroke="#8ab9b5"/>
+  <text x="173" y="728" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="14" fill="#172f40">If idle, send PONG (74 B) instead.</text>
+  <text x="173" y="745" text-anchor="middle" font-family="Menlo, monospace" font-size="13" fill="#172f40">SID || Nonce || {Token}</text>
+  <rect x="354" y="708" width="306" height="48" rx="6" fill="#f0f4fb" stroke="#a4b4d2"/>
+  <text x="507" y="728" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="14" fill="#172f40">Verify the record and activate the session.</text>
+  <text x="507" y="745" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="14" fill="#172f40">Deliver the first DATA payload immediately.</text>
 </svg>

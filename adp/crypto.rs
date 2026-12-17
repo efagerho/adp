@@ -87,7 +87,7 @@ pub(crate) fn mac(key: &[u8], purpose: &[u8], fields: &[&[u8]]) -> Secret {
     out
 }
 
-/// Wire encoding shared by cookies and session records: nonce || ciphertext || tag.
+/// Encode a session record as nonce || ciphertext || tag.
 pub(crate) fn seal(key: &Secret, aad: &[u8], msg: &[u8]) -> Vec<u8> {
     let nonce = random();
     let encrypted = seal_with_nonce(key, &nonce, aad, msg);

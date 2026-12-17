@@ -1,16 +1,10 @@
 use crate::{
-    crypto::{
-        Identity, PublicKey, Secret, hash, mac, open, open_with_nonce, random, seal,
-        seal_with_nonce,
-    },
+    crypto::{Identity, PublicKey, Secret, hash, mac, open_with_nonce, random, seal_with_nonce},
     session::Session,
-    wire::{
-        self, ACK, ACK_AAD_LEN, AUTH, AppId, CHALLENGE, Ciphertext, Cookie, INIT, Packet,
-        REF_AAD_LEN, SessionId,
-    },
+    wire::{self, ACK, AUTH, AppId, CHALLENGE, Cookie, INIT, Packet, REF_AAD_LEN, SessionId},
 };
 use ml_kem::{
-    Decapsulate, DecapsulationKey768, Encapsulate, EncapsulationKey768, Generate, KeyExport,
+    Decapsulate, DecapsulationKey512, Encapsulate, EncapsulationKey512, Generate, KeyExport,
     TryKeyInit,
 };
 use std::{
@@ -24,84 +18,48 @@ use zeroize::Zeroizing;
 
 pub(crate) const COOKIE_EPOCH: Duration = Duration::from_secs(5);
 const MAX_SESSIONS: usize = 4096;
+const MAX_SESSIONS_PER_PEER: usize = 8;
 
 fn target_hint(app: &AppId, server: &PublicKey) -> [u8; 16] {
     let digest = hash(&[b"ADP-target", &[wire::VERSION], app, server.id()]);
     *digest.first_chunk().unwrap()
 }
 
-fn cookie_prefix(auth: &[u8]) -> &[u8] {
-    &auth[2..18]
+fn reference_keys(sb: &[u8]) -> (Secret, Secret) {
+    (mac(sb, b"reference", &[]), mac(sb, b"reference-nonce", &[]))
 }
 
-// Both roles derive k_E || T_E. B carries this state in the sealed cookie.
-fn ephemeral(init: &[u8], ct_e: &[u8], ss_e: &[u8], b: &[u8; 32]) -> Zeroizing<[u8; 64]> {
-    let t_e = hash(&[init, ct_e]);
-    let k_e = mac(ss_e, b"ephemeral", &[&t_e, b]);
-    let mut state = Zeroizing::new([0; 64]);
-    state[..32].copy_from_slice(k_e.as_ref());
-    state[32..].copy_from_slice(&t_e);
-    state
+fn challenge_key(sb: &[u8], init: &[u8]) -> Secret {
+    mac(sb, b"challenge", &[&hash(&[init])])
 }
 
-fn derive(label: &[u8], key: &[u8], shared: &[u8], transcript: &[u8; 32]) -> Secret {
+// KMAC takes the two 32-byte secrets as one key in the specified order.
+fn derive(label: &[u8], left: &[u8], right: &[u8], transcript: &[u8; 32]) -> Secret {
     let mut input = Zeroizing::new([0; 64]);
-    input[..32].copy_from_slice(key);
-    input[32..].copy_from_slice(shared);
+    input[..32].copy_from_slice(left);
+    input[32..].copy_from_slice(right);
     mac(&*input, label, &[transcript])
 }
 
-/// The transcript through the public portion of AUTH. Neither role needs
-/// the initiator's identity to derive the reference and ACK keys.
-struct Schedule {
-    app: AppId,
-    b: [u8; 32],
-    t_b: [u8; 32],
-    k_b: Secret,
+struct Parties<'a> {
+    app: &'a AppId,
+    a: &'a PublicKey,
+    b: &'a PublicKey,
 }
 
-impl Schedule {
-    fn new(app: AppId, b: [u8; 32], state: &[u8], ss_b: &[u8], aad_r: &[u8]) -> Self {
-        let (k_e, t_e) = state.split_at(32);
-        let t_b = hash(&[t_e, &app, &b, aad_r]);
-        let k_b = derive(b"responder", k_e, ss_b, &t_b);
-        Self { app, b, t_b, k_b }
+impl Parties<'_> {
+    // fields = ct_A || Observed_Addr
+    fn auth_key(&self, sa: &[u8], sb: &[u8], init: &[u8], fields: &[u8], nc: &[u8; 24]) -> Secret {
+        let t = hash(&[init, fields, nc, self.app, self.a.id(), self.b.id()]);
+        derive(b"auth", sa, sb, &t)
     }
 
-    fn reference_keys(&self) -> (Secret, Secret) {
-        (
-            mac(self.k_b.as_ref(), b"reference", &[]),
-            mac(self.k_b.as_ref(), b"reference-nonce", &[]),
+    fn client_mac(&self, k: &Secret, header: &[u8]) -> Secret {
+        mac(
+            k.as_ref(),
+            b"client",
+            &[header, self.app, self.a.id(), self.b.id()],
         )
-    }
-
-    fn open_reference(&self, aad: &[u8], encrypted_ref: &[u8]) -> Option<[u8; 16]> {
-        let (key, nonce) = self.reference_keys();
-        let plain = Zeroizing::new(open_with_nonce(
-            &key,
-            nonce.first_chunk()?,
-            aad,
-            encrypted_ref,
-        )?);
-        plain.as_slice().try_into().ok()
-    }
-
-    fn ack_key(&self) -> Secret {
-        mac(self.k_b.as_ref(), b"ack", &[])
-    }
-
-    // header = AAD_ACK || Nonce_ACK, fields = ct_A || Observed_Addr || Token.
-    fn finish(&self, auth: &[u8], header: &[u8], fields: &[u8], a: &[u8; 32], ss_a: &[u8]) -> Keys {
-        let t_a = hash(&[&self.t_b, auth, header, fields, &self.app, a, &self.b]);
-        let master = derive(b"master", self.k_b.as_ref(), ss_a, &t_a);
-        let expand = |label: &[u8]| mac(master.as_ref(), label, &[]);
-        let sid = *expand(b"sid").first_chunk::<16>().unwrap();
-        Keys {
-            sid,
-            a2b: expand(b"a2b"),
-            b2a: expand(b"b2a"),
-            server_mac: mac(master.as_ref(), b"sack", &[&t_a, &sid]),
-        }
     }
 }
 
@@ -110,6 +68,21 @@ struct Keys {
     a2b: Secret,
     b2a: Secret,
     server_mac: Secret,
+}
+
+impl Keys {
+    fn new(k: &Secret, ss_e: &[u8], auth: &[u8], ack_header: &[u8]) -> Self {
+        let t_final = hash(&[auth, ack_header]);
+        let master = derive(b"master", k.as_ref(), ss_e, &t_final);
+        let expand = |label: &[u8]| mac(master.as_ref(), label, &[]);
+        let sid = *expand(b"sid").first_chunk().unwrap();
+        Self {
+            sid,
+            a2b: expand(b"a2b"),
+            b2a: expand(b"b2a"),
+            server_mac: mac(master.as_ref(), b"server", &[&t_final, &sid]),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -122,8 +95,7 @@ pub(crate) struct Initiator<'a> {
 
 pub(crate) struct Attempt<'a> {
     initiator: Initiator<'a>,
-    ephemeral: DecapsulationKey768,
-    pub nonce: [u8; 16],
+    sb: Zeroizing<ml_kem::SharedKey>,
     pub init: Vec<u8>,
 }
 
@@ -138,59 +110,65 @@ impl<'a> Initiator<'a> {
     }
 
     pub fn start(self) -> Attempt<'a> {
-        let ephemeral = DecapsulationKey768::generate();
-        let nonce = random();
-        let init = wire::packet(
-            INIT,
-            &[
-                &self.hint,
-                &nonce,
-                &ephemeral.encapsulation_key().to_bytes(),
-            ],
-        );
+        let (ct, sb) = self.server.key.encapsulate();
+        let sb = Zeroizing::new(sb);
+        let mut init = wire::packet(INIT, &[&self.hint, &random::<16>(), &ct, &[0; 78]]);
+        let (key, nonce) = reference_keys(&sb);
+        init.extend(seal_with_nonce(
+            &key,
+            nonce.first_chunk().unwrap(),
+            &init,
+            self.identity.public.identity_ref(),
+        ));
         Attempt {
             initiator: self,
-            ephemeral,
-            nonce,
+            sb,
             init,
         }
     }
 }
 
-impl<'a> Attempt<'a> {
-    // Consume the ephemeral key once. Retries reuse the resulting AUTH bytes.
-    pub fn answer(self, cookie: &Cookie, ct_e: &Ciphertext) -> Pending<'a> {
-        let initiator = self.initiator;
-        let b = initiator.server.id;
-        let state = {
-            let ss_e = Zeroizing::new(self.ephemeral.decapsulate(ct_e.into()));
-            ephemeral(&self.init, ct_e, &ss_e, &b)
+impl Attempt<'_> {
+    pub fn answer(&self, challenge: Packet<'_>) -> Option<Pending> {
+        let Packet::Challenge {
+            cookie,
+            header,
+            encrypted,
+        } = challenge
+        else {
+            return None;
         };
-        drop(self.ephemeral);
-        let (ct_b, ss_b) = initiator.server.key.encapsulate();
-        let ss_b = Zeroizing::new(ss_b);
-        let mut auth = wire::packet(AUTH, &[cookie, &ct_b]);
-        let schedule = Schedule::new(initiator.app, b, &*state, &ss_b, &auth);
-        drop((state, ss_b));
-        let (key, nonce) = schedule.reference_keys();
-        let reference = initiator.identity.public.identity_ref();
-        auth.extend(seal_with_nonce(
-            &key,
-            nonce.first_chunk().unwrap(),
-            &auth,
-            reference,
-        ));
-        Pending {
-            identity: initiator.identity,
-            schedule,
+        let nc = cookie.first_chunk()?;
+        let key = challenge_key(&self.sb, &self.init);
+        let fields = open_with_nonce(&key, nc, header, encrypted)?;
+        let (ct, observed) = fields.split_first_chunk::<1088>()?;
+        let i = self.initiator;
+        let peers = Parties {
+            app: &i.app,
+            a: &i.identity.public,
+            b: i.server,
+        };
+        let sa = Zeroizing::new(i.identity.key.decapsulate(ct.into()));
+        let k = peers.auth_key(&sa, &self.sb, &self.init, &fields, nc);
+        let ephemeral = DecapsulationKey512::generate();
+        let mut auth = wire::packet(AUTH, &[cookie, &ephemeral.encapsulation_key().to_bytes()]);
+        auth.extend_from_slice(peers.client_mac(&k, &auth).as_ref());
+        Some(Pending {
             auth,
-        }
+            ephemeral,
+            observed: wire::decode_address(observed.try_into().ok()?),
+            server: i.server.id,
+            k,
+        })
     }
 }
 
-pub(crate) struct Pending<'a> {
-    identity: &'a Identity,
-    schedule: Schedule,
+// Retain the decapsulation key across invalid ACKs and exact AUTH retries.
+pub(crate) struct Pending {
+    ephemeral: DecapsulationKey512,
+    k: Secret,
+    server: [u8; 32],
+    observed: SocketAddr,
     pub auth: Vec<u8>,
 }
 
@@ -200,46 +178,35 @@ pub(crate) struct Established {
     pub token: [u8; 16],
 }
 
-impl Pending<'_> {
+impl Pending {
     pub fn finish(&self, ack: Packet<'_>, addr: SocketAddr, now: Instant) -> Option<Established> {
         let Packet::Ack {
-            prefix,
             header,
-            ciphertext,
+            prefix,
+            ct,
+            token,
+            proof,
         } = ack
         else {
             return None;
         };
-        if prefix != cookie_prefix(&self.auth) {
+        if prefix != &self.auth[2..18] {
             return None;
         }
-        let (aad, nonce) = header.split_at(ACK_AAD_LEN);
-        let plain = Zeroizing::new(open_with_nonce(
-            &self.schedule.ack_key(),
-            nonce.try_into().ok()?,
-            aad,
-            ciphertext,
-        )?);
-        let (fields, tag) = plain.split_last_chunk::<32>()?;
-        let (ct_a, rest) = fields.split_first_chunk::<1088>()?;
-        let (observed, token) = rest.split_first_chunk::<18>()?;
-        let ss_a = Zeroizing::new(self.identity.key.decapsulate(ct_a.into()));
-        let k = self
-            .schedule
-            .finish(&self.auth, header, fields, &self.identity.public.id, &ss_a);
-        if !bool::from(k.server_mac.ct_eq(tag)) {
+        let ss_e = Zeroizing::new(self.ephemeral.decapsulate(ct.into()));
+        let keys = Keys::new(&self.k, &ss_e, &self.auth, header);
+        if !bool::from(keys.server_mac.ct_eq(proof)) {
             return None;
         }
         Some(Established {
-            session: Session::new(k.sid, self.schedule.b, addr, k.a2b, k.b2a, now),
-            observed: wire::decode_address(observed),
-            token: token.try_into().ok()?,
+            session: Session::new(keys.sid, self.server, addr, keys.a2b, keys.b2a, now),
+            observed: self.observed,
+            token: *token,
         })
     }
 }
 
-// Expiring the sealing key also discards the replies for its cookies.
-// A consumed cookie remains consumed even if its session is retired.
+// The reply cache and the key that validates its cookies expire together.
 struct Epoch {
     key: Secret,
     replies: HashMap<Cookie, CachedReply>,
@@ -252,11 +219,43 @@ impl Epoch {
             replies: HashMap::new(),
         }
     }
+
+    fn guard_aad(&self, aad: &[u8]) -> Vec<u8> {
+        [aad, &hash(&[self.key.as_ref()])].concat()
+    }
+
+    fn seal_cookie(
+        &self,
+        guard: &Secret,
+        nc: &[u8; 24],
+        aad: &[u8],
+        reference: &[u8; 16],
+        k: &Secret,
+    ) -> Vec<u8> {
+        let mut state = Zeroizing::new([0; 48]);
+        state[..16].copy_from_slice(reference);
+        state[16..].copy_from_slice(k.as_ref());
+        let inner = seal_with_nonce(guard, nc, &self.guard_aad(aad), &*state);
+        seal_with_nonce(&self.key, nc, aad, &inner)
+    }
+
+    fn open_cookie(
+        &self,
+        guard: &Secret,
+        aad: &[u8],
+        cookie: &Cookie,
+    ) -> Option<([u8; 16], Secret)> {
+        let (nc, outer) = cookie.split_first_chunk::<24>()?;
+        let inner = open_with_nonce(&self.key, nc, aad, outer)?;
+        let state = Zeroizing::new(open_with_nonce(guard, nc, &self.guard_aad(aad), &inner)?);
+        let (reference, key) = state.split_first_chunk()?;
+        Some((*reference, Secret::new(key.try_into().ok()?)))
+    }
 }
 
 struct CachedReply {
-    auth: Vec<u8>,
     sid: SessionId,
+    auth: Vec<u8>,
     ack: Vec<u8>,
 }
 
@@ -265,6 +264,7 @@ pub(crate) struct Responder {
     app: AppId,
     hint: [u8; 16],
     peers: HashMap<[u8; 16], Option<PublicKey>>,
+    guard: Secret,
     origin: Instant,
     epoch: u64,
     current: Epoch,
@@ -281,7 +281,6 @@ impl Responder {
     ) -> Self {
         let mut directory = HashMap::new();
         for key in peers {
-            // Multiple bindings for a reference make it unusable.
             directory
                 .entry(*key.identity_ref())
                 .and_modify(|candidate| *candidate = None)
@@ -292,6 +291,7 @@ impl Responder {
             identity,
             app,
             peers: directory,
+            guard: Secret::new(random()),
             origin: now,
             epoch: 0,
             current: Epoch::new(),
@@ -310,7 +310,12 @@ impl Responder {
     }
 
     fn cookie_aad(&self, addr: SocketAddr) -> Vec<u8> {
-        [self.app.as_slice(), &wire::address(addr)].concat()
+        [
+            self.app.as_slice(),
+            self.identity.public.id(),
+            &wire::address(addr),
+        ]
+        .concat()
     }
 
     pub fn challenge(
@@ -323,8 +328,8 @@ impl Responder {
         let Packet::Init {
             bytes,
             hint,
-            nonce,
-            epk,
+            ct,
+            encrypted_ref,
         } = init
         else {
             return None;
@@ -332,14 +337,40 @@ impl Responder {
         if hint != &self.hint {
             return None;
         }
-        let b = &self.identity.public.id;
-        let ephemeral_key = EncapsulationKey768::new_from_slice(epk).ok()?;
-        let (ct_e, ss_e) = ephemeral_key.encapsulate();
-        let ss_e = Zeroizing::new(ss_e);
-        let state = ephemeral(bytes, &ct_e, &ss_e, b);
-        drop(ss_e);
-        let cookie = seal(&self.current.key, &self.cookie_aad(addr), &*state);
-        Some(wire::packet(CHALLENGE, &[nonce, &cookie, &ct_e]))
+        let sb = Zeroizing::new(self.identity.key.decapsulate(ct.into()));
+        let (key, nonce) = reference_keys(&sb);
+        let reference = Zeroizing::new(open_with_nonce(
+            &key,
+            nonce.first_chunk()?,
+            &bytes[..REF_AAD_LEN],
+            encrypted_ref,
+        )?);
+        let a = self.peers.get(reference.as_slice())?.as_ref()?;
+        let peers = Parties {
+            app: &self.app,
+            a,
+            b: &self.identity.public,
+        };
+        let (ct_a, sa) = a.key.encapsulate();
+        let sa = Zeroizing::new(sa);
+        let nc = random::<24>();
+        let fields = [ct_a.as_slice(), &wire::address(addr)].concat();
+        let k = peers.auth_key(&sa, &sb, bytes, &fields, &nc);
+        let outer = self.current.seal_cookie(
+            &self.guard,
+            &nc,
+            &self.cookie_aad(addr),
+            a.identity_ref(),
+            &k,
+        );
+        let mut reply = wire::packet(CHALLENGE, &[&nc, &outer]);
+        reply.extend(seal_with_nonce(
+            &challenge_key(&sb, bytes),
+            &nc,
+            &reply,
+            &fields,
+        ));
+        Some(reply)
     }
 
     pub fn acknowledge(
@@ -352,19 +383,32 @@ impl Responder {
         let Packet::Auth {
             bytes,
             cookie,
-            ct,
-            encrypted_ref,
+            epk,
+            proof,
         } = auth
         else {
             return None;
         };
         let aad = self.cookie_aad(addr);
-        let (epoch, state) = std::iter::once(&mut self.current)
+        let (epoch, (reference, k)) = std::iter::once(&mut self.current)
             .chain(&mut self.previous)
             .find_map(|epoch| {
-                let state = Zeroizing::new(open(&epoch.key, &aad, cookie)?);
+                let state = epoch.open_cookie(&self.guard, &aad, cookie)?;
                 Some((epoch, state))
             })?;
+        let a = self.peers.get(&reference)?.as_ref()?;
+        let peers = Parties {
+            app: &self.app,
+            a,
+            b: &self.identity.public,
+        };
+        let header = &bytes[..bytes.len() - proof.len()];
+        if !bool::from(peers.client_mac(&k, header).ct_eq(proof)) {
+            return None;
+        }
+        let ephemeral = EncapsulationKey512::new_from_slice(epk).ok()?;
+
+        // Authenticate before consulting the reply cache or charging a quota.
         let slot = match epoch.replies.entry(*cookie) {
             Entry::Occupied(entry) => {
                 let cached = entry.into_mut();
@@ -373,58 +417,141 @@ impl Responder {
             }
             Entry::Vacant(slot) => slot,
         };
-        if self.sessions.len() >= MAX_SESSIONS {
+        if self.sessions.len() >= MAX_SESSIONS
+            || self
+                .sessions
+                .values()
+                .filter(|s| s.peer_id() == a.id())
+                .count()
+                >= MAX_SESSIONS_PER_PEER
+        {
             return None;
         }
-        let aad_r = &bytes[..REF_AAD_LEN];
-        let ss_b = Zeroizing::new(self.identity.key.decapsulate(ct.into()));
-        let schedule = Schedule::new(self.app, self.identity.public.id, &state, &ss_b, aad_r);
-        drop((state, ss_b));
-        let reference = schedule.open_reference(aad_r, encrypted_ref)?;
-        let peer = self.peers.get(&reference)?.as_ref()?;
-        let (session, ack) = schedule.reply(bytes, peer, addr, now);
-        let sid = session.id();
+        let (ct_e, ss_e) = ephemeral.encapsulate();
+        let ss_e = Zeroizing::new(ss_e);
+        let token = random::<16>();
+        let mut ack = wire::packet(ACK, &[&cookie[..16], &ct_e, &token]);
+        let keys = Keys::new(&k, &ss_e, bytes, &ack);
+        drop(ss_e);
+        ack.extend_from_slice(keys.server_mac.as_ref());
+        let sid = keys.sid;
         let Entry::Vacant(entry) = self.sessions.entry(sid) else {
             return None;
         };
+        let mut session = Session::new(sid, a.id, addr, keys.b2a, keys.a2b, now);
+        session.await_confirmation(token);
         entry.insert(session);
         let cached = slot.insert(CachedReply {
-            auth: bytes.to_vec(),
             sid,
+            auth: bytes.to_vec(),
             ack,
         });
         Some(&cached.ack)
     }
+
+    #[cfg(test)]
+    pub fn state_counts(&self) -> (usize, usize, usize) {
+        let active = self.sessions.values().filter(|s| s.confirmed()).count();
+        let replies =
+            self.current.replies.len() + self.previous.as_ref().map_or(0, |p| p.replies.len());
+        (self.sessions.len() - active, active, replies)
+    }
 }
 
-impl Schedule {
-    fn reply(
-        &self,
-        auth: &[u8],
-        peer: &PublicKey,
-        addr: SocketAddr,
-        now: Instant,
-    ) -> (Session, Vec<u8>) {
-        let (ct_a, ss_a) = peer.key.encapsulate();
-        let ss_a = Zeroizing::new(ss_a);
-        let token = random::<16>();
-        let nonce = random::<24>();
-        let mut ack = wire::packet(ACK, &[cookie_prefix(auth), &nonce]);
-        let mut plain = Zeroizing::new(Vec::with_capacity(ct_a.len() + 18 + 16 + 32));
-        plain.extend_from_slice(&ct_a);
-        plain.extend_from_slice(&wire::address(addr));
-        plain.extend_from_slice(&token);
-        let k = self.finish(auth, &ack, &plain, &peer.id, &ss_a);
-        drop(ss_a);
-        plain.extend_from_slice(k.server_mac.as_ref());
-        ack.extend(seal_with_nonce(
-            &self.ack_key(),
-            &nonce,
-            &ack[..ACK_AAD_LEN],
-            &plain,
-        ));
-        let mut session = Session::new(k.sid, peer.id, addr, k.b2a, k.a2b, now);
-        session.await_confirmation(token);
-        (session, ack)
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn authenticated_ephemeral_key_must_be_valid_and_cannot_change_on_retry() {
+        let now = Instant::now();
+        let addr = "[::1]:8000".parse().unwrap();
+        let a = Identity::from_seed(&[1; 64]);
+        let b = Identity::from_seed(&[2; 64]);
+        let pin = b.public_key().clone();
+        let app = *b"com.acme.echo/v1";
+        let mut b = Responder::new(b, app, [a.public_key().clone()], now);
+        let attempt = Initiator::new(&a, &pin, app).start();
+        let challenge = b
+            .challenge(Packet::parse(&attempt.init).unwrap(), addr, now)
+            .unwrap();
+        let first = attempt.answer(Packet::parse(&challenge).unwrap()).unwrap();
+        let mut invalid = first.auth[..906].to_vec();
+        // A noncanonical first coefficient must fail even with a valid MAC.
+        invalid[106..108].fill(0xff);
+        let peers = Parties {
+            a: a.public_key(),
+            b: &pin,
+            app: &app,
+        };
+        invalid.extend_from_slice(peers.client_mac(&first.k, &invalid).as_ref());
+        assert!(
+            b.acknowledge(Packet::parse(&invalid).unwrap(), addr, now)
+                .is_none()
+        );
+        assert_eq!(b.state_counts(), (0, 0, 0));
+
+        let auth = || Packet::parse(&first.auth).unwrap();
+        let ack = b.acknowledge(auth(), addr, now).unwrap().to_vec();
+        let conflict = attempt.answer(Packet::parse(&challenge).unwrap()).unwrap();
+        assert_ne!(&first.auth[106..906], &conflict.auth[106..906]);
+        assert!(
+            b.acknowledge(Packet::parse(&conflict.auth).unwrap(), addr, now)
+                .is_none()
+        );
+        assert_eq!(b.acknowledge(auth(), addr, now).unwrap(), ack);
+        assert_eq!(b.state_counts(), (1, 0, 1));
+    }
+
+    #[test]
+    fn inner_seal_rejects_rebinding_across_addresses_and_epochs() {
+        let now = Instant::now();
+        let addr: SocketAddr = "[2001:db8::1]:8000".parse().unwrap();
+        let other: SocketAddr = "[2001:db8::2]:8000".parse().unwrap();
+        let a = Identity::from_seed(&[1; 64]);
+        let b = Identity::from_seed(&[2; 64]);
+        let pin = b.public_key().clone();
+        let app = *b"com.acme.echo/v1";
+        let mut b = Responder::new(b, app, [a.public_key().clone()], now);
+        let attempt = Initiator::new(&a, &pin, app).start();
+        let challenge = b
+            .challenge(Packet::parse(&attempt.init).unwrap(), addr, now)
+            .unwrap();
+        let original = attempt.answer(Packet::parse(&challenge).unwrap()).unwrap();
+        let nc = original.auth[2..26].try_into().unwrap();
+        let aad = [app.as_slice(), pin.id(), &wire::address(addr)].concat();
+        let inner = open_with_nonce(&b.current.key, nc, &aad, &original.auth[26..106]).unwrap();
+        let guard_aad = [aad.as_slice(), &hash(&[b.current.key.as_ref()])].concat();
+        let state = open_with_nonce(&b.guard, nc, &guard_aad, &inner).unwrap();
+        assert_eq!(&state[..16], a.public_key().identity_ref());
+        assert_eq!(&state[16..], original.k.as_ref());
+
+        // Even a registered client that can recompute its MAC and knows
+        // the outer keys cannot move an existing inner seal.
+        for (src, when) in [(other, now), (addr, now + COOKIE_EPOCH)] {
+            b.rotate(when);
+            let outer = seal_with_nonce(&b.current.key, nc, &b.cookie_aad(src), &inner);
+            let mut auth = wire::packet(AUTH, &[nc, &outer, &original.auth[106..906]]);
+            let peers = Parties {
+                a: a.public_key(),
+                b: &pin,
+                app: &app,
+            };
+            let proof = peers.client_mac(&original.k, &auth);
+            auth.extend_from_slice(proof.as_ref());
+            assert!(
+                b.acknowledge(Packet::parse(&auth).unwrap(), src, when)
+                    .is_none()
+            );
+        }
+        assert_eq!(b.state_counts(), (0, 0, 0));
+        assert!(
+            b.acknowledge(
+                Packet::parse(&original.auth).unwrap(),
+                addr,
+                now + COOKIE_EPOCH
+            )
+            .is_some()
+        );
     }
 }

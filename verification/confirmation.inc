@@ -1,10 +1,10 @@
 // First DATA can be any genuine application record, including one sent
 // after a lost fifth flight. Consume the same pending fact on either path.
 rule Send_token_confirmation:
-  let c = seal(m,'pong',~n,~token,a2b(m))
+  let c = seal(m,'pong',~n,token,a2b(m))
   in
-  [ InitialReply(m,~token), Fr(~n) ]
-  --[ Sent('A','B',m,'pong',~n,~token,c), Sealed(a2b(m),~n) ]->
+  [ InitialReply(m,token), Fr(~n) ]
+  --[ InitialPong(m), Sent('A','B',m,'pong',~n,token,c), Sealed(a2b(m),~n) ]->
   [ Out(<'v1','pong',sid(m),~n,c>) ]
 
 rule Confirm_DATA:

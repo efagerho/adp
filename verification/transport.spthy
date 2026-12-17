@@ -1,101 +1,178 @@
 theory ADP_v1_transport
 begin
-
 #include "handshake.inc"
 #include "data.inc"
 #include "confirmation.inc"
 #include "probes.inc"
 
-// Every echoed token was issued in ACK or PING, or already known.
-// record_source below checks the entire packet and its direction.
-lemma ping_token_source [sources,heuristic={echo}]:
+tactic: echo
+presort: s
+prio:
+  regex "last|∥|IssuedToken"
+prio:
+  regex "!KU\( senc\(<'v1', 'ping'|Retry\("
+prio:
+  regex "InitialReply|WaitAck"
+deprio:
+  regex "!Session|!KU\( sid\("
+
+lemma ping_token_source [sources, heuristic={echo}]:
   "All s r m n token c k #i. Received(s,r,m,'ping',n,token,c,k)@i ==>
      (Ex #j. KU(token)@j & j < i)
      | (Ex #j. IssuedToken(token)@j & j < i)"
+
+lemma pong_token_source [sources, reuse, heuristic={echo}]:
+  "All s r t m n c #i. Sent(s,r,m,'pong',n,t,c)@i ==>
+     (Ex #j. IssuedToken(t)@j & j < i) | (Ex #j. KU(t)@j & j < i)"
+
+// Fix the trace's role events before tracing each packet on the network.
+tactic: witness
+presort: s
+prio:
+  regex "Started|Challenged|Issued\(|AnsweredChallenge|SentAuth|Admitted|UsedCookie|Accepted"
+prio:
+  regex "Confirmed|PrivateData|RetriedProbe|InitialPong"
+prio:
+  regex "Sent\(|Received\("
+prio:
+  regex "WaitAck|WaitChallenge|!Epoch|!Identity|!Directory|Spent\("
+prio:
+  regex "Probe\(|Retry\(|Pending|InitialReply|!Session"
+prio:
+  regex "!KU\( (client|server|senc)\("
+deprio:
+  regex "!KU\( (sid|~token)"
+
+lemma bidirectional_data_and_replay [heuristic={witness}, hide_lemma=pong_token_source]:
+  exists-trace
+  "Ex a b app src c k epk ck msg m n p ct nr q d #l #r #u #o #v #s #h #g #j #i.
+    Started(a,b,app,msg)@s & Challenged(msg,c)@h & Issued(a,b,app,src,c,k,ck)@h
+    & AnsweredChallenge(msg,c)@g & SentAuth(a,b,app,src,c,k,epk)@g
+    & Admitted(a,b,app,src,c,k,epk,m)@j & UsedCookie(b,app,src,c,ck)@j
+    & Accepted(a,b,app,src,c,k,epk,m)@i
+    & s < h & h < g & g < j & j < i & not (a = b)
+    & Sent('A','B',m,'data',n,p,ct)@l & PrivateData(m,a2b(m),p)@l
+    & Received('A','B',m,'data',n,p,ct,a2b(m))@r & Confirmed(m,'data')@r
+    & Received('A','B',m,'data',n,p,ct,a2b(m))@u
+    & Sent('B','A',m,'data',nr,q,d)@o & PrivateData(m,b2a(m),q)@o
+    & Received('B','A',m,'data',nr,q,d,b2a(m))@v
+    & i < l & l < r & r < u & u < o & o < v
+    & not (Ex other #z. Allocated(other)@z & not (#z = #j))
+    & not (Ex other #z. Opened(other)@z & not (#z = #i))
+    & not (Ex who #z. StaticLeak(who)@z)
+    & not (Ex who #z. GuardLeak(who)@z)
+    & not (Ex who key #z. CookieLeak(who,key)@z)"
+
+lemma handshake_probe_recovery [heuristic={witness}, hide_lemma=pong_token_source]:
+  exists-trace
+  "Ex a b app src c k epk ck msg m t n ct nr d #l #r #u #s #h #g #j #i.
+    Started(a,b,app,msg)@s & Challenged(msg,c)@h & Issued(a,b,app,src,c,k,ck)@h
+    & AnsweredChallenge(msg,c)@g & SentAuth(a,b,app,src,c,k,epk)@g
+    & Admitted(a,b,app,src,c,k,epk,m)@j & UsedCookie(b,app,src,c,ck)@j
+    & Accepted(a,b,app,src,c,k,epk,m)@i
+    & s < h & h < g & g < j & j < i & not (a = b)
+    & RetriedProbe(m,t)@l & Sent('B','A',m,'ping',n,t,ct)@l
+    & Received('B','A',m,'ping',n,t,ct,b2a(m))@r
+    & Sent('A','B',m,'pong',nr,t,d)@r
+    & Received('A','B',m,'pong',nr,t,d,a2b(m))@u
+    & Confirmed(m,'pong')@u & i < l & l < r & r < u
+    & not (Ex other #z. Allocated(other)@z & not (#z = #j))
+    & not (Ex other #z. Opened(other)@z & not (#z = #i))
+    & not (Ex who #z. StaticLeak(who)@z)
+    & not (Ex who #z. GuardLeak(who)@z)
+    & not (Ex who key #z. CookieLeak(who,key)@z)"
+
+lemma handshake_regular_probe [heuristic={witness}, hide_lemma=pong_token_source]:
+  exists-trace
+  "Ex a b app src c k epk ck msg m n ct nr d tok n0 p0 c0 #f #v #l #r #u #s #h #g #j #i.
+    Started(a,b,app,msg)@s & Challenged(msg,c)@h & Issued(a,b,app,src,c,k,ck)@h
+    & AnsweredChallenge(msg,c)@g & SentAuth(a,b,app,src,c,k,epk)@g
+    & Admitted(a,b,app,src,c,k,epk,m)@j & UsedCookie(b,app,src,c,ck)@j
+    & Accepted(a,b,app,src,c,k,epk,m)@i
+    & s < h & h < g & g < j & j < i & not (a = b)
+    & Sent('A','B',m,'data',n0,p0,c0)@f & PrivateData(m,a2b(m),p0)@f
+    & Received('A','B',m,'data',n0,p0,c0,a2b(m))@v & Confirmed(m,'data')@v
+    & RetriedProbe(m,tok)@l & Sent('A','B',m,'ping',n,tok,ct)@l
+    & Received('A','B',m,'ping',n,tok,ct,a2b(m))@r
+    & Sent('B','A',m,'pong',nr,tok,d)@r
+    & Received('B','A',m,'pong',nr,tok,d,b2a(m))@u
+    & i < f & f < v & v < l & l < r & r < u
+    & not (Ex other #z. Allocated(other)@z & not (#z = #j))
+    & not (Ex other #z. Opened(other)@z & not (#z = #i))
+    & not (Ex who #z. StaticLeak(who)@z)
+    & not (Ex who #z. GuardLeak(who)@z)
+    & not (Ex who key #z. CookieLeak(who,key)@z)"
+
+lemma handshake_idle_confirmation [heuristic={witness}, hide_lemma=pong_token_source]:
+  exists-trace
+  "Ex a b app src c k epk ck msg m t nr d #l #r #s #h #g #j #i.
+    Started(a,b,app,msg)@s & Challenged(msg,c)@h & Issued(a,b,app,src,c,k,ck)@h
+    & AnsweredChallenge(msg,c)@g & SentAuth(a,b,app,src,c,k,epk)@g
+    & Admitted(a,b,app,src,c,k,epk,m)@j & UsedCookie(b,app,src,c,ck)@j
+    & Accepted(a,b,app,src,c,k,epk,m)@i
+    & s < h & h < g & g < j & j < i & not (a = b)
+    & InitialPong(m)@l & Sent('A','B',m,'pong',nr,t,d)@l & Received('A','B',m,'pong',nr,t,d,a2b(m))@r
+    & Confirmed(m,'pong')@r & i < l & l < r & not (Ex #z. RetriedProbe(m,t)@z)
+    & not (Ex other #z. Allocated(other)@z & not (#z = #j))
+    & not (Ex other #z. Opened(other)@z & not (#z = #i))
+    & not (Ex who #z. StaticLeak(who)@z)
+    & not (Ex who #z. GuardLeak(who)@z)
+    & not (Ex who key #z. CookieLeak(who,key)@z)"
+
+// Establish the receive direction before tracing the incoming ciphertext.
+lemma receive_keys [reuse]:
+  "All s r m kind n p c k #i. Received(s,r,m,kind,n,p,c,k)@i ==>
+     (s = 'A' & r = 'B' & k = a2b(m)) | (s = 'B' & r = 'A' & k = b2a(m))"
+
+tactic: records
+presort: s
+prio:
+  regex "!KU\( (master|a2b|b2a)\(|!KU\( ~p "
+prio:
+  regex "IssuedToken|∥|!KU\( senc\(<'v1'"
+prio:
+  regex "Retry\(|!Session|InitialReply|Pending"
+deprio:
+  regex "!KU\( sid\(|!KU\( ~token"
+
+lemma private_payload_source [reuse, heuristic={records}]:
+  "All m k p #s #u. PrivateData(m,k,p)@s & K(p)@u ==>
+     (Ex #x. KU(m)@x & x < u)"
+
+lemma record_source [reuse, heuristic={records}]:
+  "All s r m kind n p c k #i. Received(s,r,m,kind,n,p,c,k)@i ==>
+     (Ex #h. Sent(s,r,m,kind,n,p,c)@h & h < i)
+     | (Ex #x. KU(m)@x & x < i)"
+
+lemma confirmation_once:
+  "All m k k2 #i #j. Confirmed(m,k)@i & Confirmed(m,k2)@j ==> #i = #j"
 
 lemma responder_waits:
   "All m n p c #i. Sent('B','A',m,'data',n,p,c)@i ==>
      (Ex kind #j. Confirmed(m,kind)@j & j < i)"
 
-// The first DATA confirms the pending session. The same record can then
-// be delivered again. B only sends its first DATA after confirmation.
-lemma bidirectional_data_and_replay:
-  exists-trace
-  "Ex a b app auth m addr ack cookie ck msg cte n p c n2 q d #f #g #j #i #s #r #u #t #v.
-     Issued(b,app,addr,cookie,ck,msg,cte)@f
-     & SentFields(auth,msg,cte,cookie)@g & SentAuth(a,b,app,auth)@g
-     & Answered(a,b,app,auth,m,addr,ack)@j & UsedCookie(b,app,addr,cookie,ck)@j
-     & Accepted(a,b,app,auth,m,addr,ack)@i & not (a = b)
-     & Sent('A','B',m,'data',n,p,c)@s & PrivateData(m,a2b(m),p)@s
-     & Received('A','B',m,'data',n,p,c,a2b(m))@r & Confirmed(m,'data')@r
-     & Received('A','B',m,'data',n,p,c,a2b(m))@u
-     & Sent('B','A',m,'data',n2,q,d)@t & PrivateData(m,b2a(m),q)@t
-     & Received('B','A',m,'data',n2,q,d,b2a(m))@v
-     & f < g & g < j & j < i & i < s & s < r & r < u & u < t & t < v
-     & not (Ex who #z. StaticLeak(who)@z)
-     & not (Ex who key #z. CookieLeak(who,key)@z)"
+lemma confirmation_requires_ack [reuse]:
+  "All m kind #i. Confirmed(m,kind)@i ==>
+     (Ex #j. Opened(m)@j & j < i) | (Ex #j. KU(m)@j & j < i)"
 
-// The retry of the ACK token can complete a pending handshake.
-lemma handshake_probe_recovery:
-  exists-trace
-  "Ex a b app auth m addr ack cookie ck msg cte tok n c nr d k kr #f #g #j #i #s #r #u.
-     Issued(b,app,addr,cookie,ck,msg,cte)@f
-     & SentFields(auth,msg,cte,cookie)@g & SentAuth(a,b,app,auth)@g
-     & UsedCookie(b,app,addr,cookie,ck)@j & f < g & g < j
-     & Answered(a,b,app,auth,m,addr,ack)@j & Accepted(a,b,app,auth,m,addr,ack)@i
-     & RetriedProbe(m,tok)@s & Received('B','A',m,'ping',n,tok,c,k)@r
-     & Sent('A','B',m,'pong',nr,tok,d)@r
-     & Received('A','B',m,'pong',nr,tok,d,kr)@u
-     & Confirmed(m,'pong')@u & j < i & i < s & s < r & r < u & not (a = b)
-     & not (Ex who #z. StaticLeak(who)@z)
-     & not (Ex who key #z. CookieLeak(who,key)@z)"
+#include "forward.inc"
 
-// A regular probe round can follow confirmation by application data.
-lemma handshake_regular_probe:
-  exists-trace
-  "Ex a b app auth m addr ack cookie ck msg cte tok n c nr d k kr n0 p0 c0 k0
-      #x #g #h #f #i #j #s #r #u.
-     Issued(b,app,addr,cookie,ck,msg,cte)@x
-     & SentFields(auth,msg,cte,cookie)@g & SentAuth(a,b,app,auth)@g
-     & Answered(a,b,app,auth,m,addr,ack)@h & UsedCookie(b,app,addr,cookie,ck)@h
-     & Sent('A','B',m,'data',n0,p0,c0)@i & PrivateData(m,a2b(m),p0)@i
-     & Received('A','B',m,'data',n0,p0,c0,k0)@j
-     & x < g & g < h & h < f & f < i & i < j
-     & Accepted(a,b,app,auth,m,addr,ack)@f & Confirmed(m,'data')@j
-     & RetriedProbe(m,tok)@s & Sent('A','B',m,'ping',n,tok,c)@s & Received('A','B',m,'ping',n,tok,c,k)@r
-     & Sent('B','A',m,'pong',nr,tok,d)@r & Received('B','A',m,'pong',nr,tok,d,kr)@u
-     & j < s & s < r & r < u & not (a = b)
-     & not (Ex who #z. StaticLeak(who)@z)
-     & not (Ex who key #z. CookieLeak(who,key)@z)"
+// A valid first record confirms the same master that A accepted.
+lemma matching_confirmation [hide_lemma=master_source]:
+  "All a b app src c k epk m kind #s #j #r.
+     SentAuth(a,b,app,src,c,k,epk)@s & Admitted(a,b,app,src,c,k,epk,m)@j
+     & Confirmed(m,kind)@r ==>
+     (Ex #i. Accepted(a,b,app,src,c,k,epk,m)@i & j < i & i < r)"
 
-#include "security.inc"
+lemma matching_session_confidentiality [hide_lemma=master_source]:
+  "All a b app src c k epk m tx p #g #j #s.
+     SentAuth(a,b,app,src,c,k,epk)@g & Admitted(a,b,app,src,c,k,epk,m)@j
+     & PrivateData(m,tx,p)@s ==> not (Ex #u. K(p)@u)"
 
-lemma private_payload_source [reuse,heuristic={keys},hide_lemma=responder_agreement]:
-  "All m k p #s #u. PrivateData(m,k,p)@s & K(p)@u ==>
-     (Ex #x. KU(m)@x & x < u)"
-
-lemma record_source [reuse,heuristic={keys},hide_lemma=responder_agreement]:
-  "All s r m kind n p c k #i. Received(s,r,m,kind,n,p,c,k)@i ==>
-     (Ex #h. Sent(s,r,m,kind,n,p,c)@h & h < i)
-     | (Ex #x. KU(m)@x & x < i)"
-
-lemma matching_session_confidentiality:
-  "All a b app auth m addr ack cookie ck k p #s #j #i #u.
-     SentAuth(a,b,app,auth)@s & Answered(a,b,app,auth,m,addr,ack)@j
-     & UsedCookie(b,app,addr,cookie,ck)@j
-     & PrivateData(m,k,p)@i & K(p)@u ==>
-       (Ex #x. StaticLeak(a)@x & x < u)
-       & (Ex #y. StaticLeak(b)@y & y < u)
-       & (Ex #z. CookieLeak(b,ck)@z & z < u)"
-
-lemma matching_session_authenticity:
-  "All a b app auth m addr ack cookie ck s r kind n p c k #t #j #i.
-     SentAuth(a,b,app,auth)@t & Answered(a,b,app,auth,m,addr,ack)@j
-     & UsedCookie(b,app,addr,cookie,ck)@j
-     & Received(s,r,m,kind,n,p,c,k)@i ==>
-     (Ex #h. Sent(s,r,m,kind,n,p,c)@h & h < i)
-     | ((Ex #x. StaticLeak(a)@x & x < i)
-        & (Ex #y. StaticLeak(b)@y & y < i)
-        & (Ex #z. CookieLeak(b,ck)@z & z < i))"
+lemma matching_session_authenticity [hide_lemma=master_source]:
+  "All a b app src c k epk m s r kind n p body rx #g #j #u.
+     SentAuth(a,b,app,src,c,k,epk)@g & Admitted(a,b,app,src,c,k,epk,m)@j
+     & Received(s,r,m,kind,n,p,body,rx)@u ==>
+     (Ex #h. Sent(s,r,m,kind,n,p,body)@h & h < u)"
 
 end

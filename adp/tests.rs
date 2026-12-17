@@ -21,304 +21,208 @@ fn kmac_uses_fixed_output_and_binary_version_label() {
     assert_eq!(*crate::crypto::mac(&[0; 32], b"a2b", &[]), expected);
 }
 
-#[tokio::test]
-async fn client_retries_missing_flights() {
-    use tokio::{net::UdpSocket, time::timeout};
-    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    let addr = socket.local_addr().unwrap();
-    let identity = Identity::from_seed(&[4; 64]);
-    let server = Identity::from_seed(&[8; 64]);
-    let pin = PublicKey::from_bytes(&server.public_key().to_bytes()).unwrap();
-    let mut responder =
-        Responder::new(server, APP, [identity.public_key().clone()], Instant::now());
-    let peer = async {
-        let mut buf = [0; 1232];
-        let (size, from) = socket.recv_from(&mut buf).await.unwrap();
-        let first = buf[..size].to_vec();
-        socket.connect(from).await.unwrap();
-        let size = socket.recv(&mut buf).await.unwrap(); // First INIT was lost.
-        assert_eq!(&buf[2..18], &first[2..18]);
-        assert_ne!(&buf[18..34], &first[18..34]);
-        assert_ne!(&buf[34..size], &first[34..]);
-        let nonce = buf[18..34].to_vec();
-        let challenge = responder
-            .challenge(Packet::parse(&buf[..size]).unwrap(), from, Instant::now())
-            .unwrap();
-        let challenge_sent = Instant::now();
-        socket.send(&challenge).await.unwrap();
-        let size = socket.recv(&mut buf).await.unwrap();
-        let auth = buf[..size].to_vec();
-        let old_ack = responder
-            .acknowledge(Packet::parse(&auth).unwrap(), from, Instant::now())
-            .unwrap()
-            .to_vec();
-        let abandoned = *responder.sessions.keys().next().unwrap();
-        // Withhold ACK through the first two timeouts to exercise backoff.
-        for seconds in [1, 3] {
-            let size = socket.recv(&mut buf).await.unwrap();
-            assert!(challenge_sent.elapsed() >= Duration::from_secs(seconds));
-            assert_eq!(&buf[..size], auth);
-        }
-        socket.send(&challenge).await.unwrap();
-        let size = socket.recv(&mut buf).await.unwrap();
-        assert_eq!(&buf[..size], auth);
-
-        // The AUTH window has closed. Start a fresh exchange.
-        let size = socket.recv(&mut buf).await.unwrap();
-        let init = Packet::parse(&buf[..size]).unwrap();
-        assert!(matches!(init, Packet::Init { .. }));
-        assert_ne!(&buf[18..34], nonce);
-        let challenge = responder.challenge(init, from, Instant::now()).unwrap();
-        socket.send(&challenge).await.unwrap();
-        let size = socket.recv(&mut buf).await.unwrap();
-        let ack = responder
-            .acknowledge(Packet::parse(&buf[..size]).unwrap(), from, Instant::now())
-            .unwrap();
-        socket.send(&old_ack).await.unwrap();
-        socket.send(ack).await.unwrap();
-        let size = socket.recv(&mut buf).await.unwrap();
-        let Packet::Record(pong) = Packet::parse(&buf[..size]).unwrap() else {
-            panic!()
-        };
-        assert_eq!(pong.kind, wire::PONG);
-        assert_ne!(*pong.sid, abandoned);
-        let session = responder.sessions.get_mut(pong.sid).unwrap();
-        assert!(!session.confirmed());
-        session.receive(from, pong, Instant::now());
-        assert!(session.confirmed());
-        session.id()
-    };
-    timeout(Duration::from_secs(10), async {
-        let (client, id) = tokio::join!(crate::Client::connect(addr, &identity, &pin, APP), peer);
-        assert_eq!(client.unwrap().session_id(), id);
-    })
-    .await
-    .unwrap();
+fn addr(port: u16) -> SocketAddr {
+    SocketAddr::from(([127, 0, 0, 1], port))
 }
 
-fn setup<'a>(
-    client: &'a Identity,
-    pin: &'a PublicKey,
-    peers: impl IntoIterator<Item = PublicKey>,
-    now: Instant,
-) -> (Initiator<'a>, Responder) {
-    let initiator = Initiator::new(client, pin, APP);
-    let responder = Responder::new(Identity::from_seed(&[9; 64]), APP, peers, now);
-    (initiator, responder)
+fn parse(packet: &[u8]) -> Packet<'_> {
+    Packet::parse(packet).unwrap()
 }
 
-fn answer<'a>(
-    attempt: crate::handshake::Attempt<'a>,
-    challenge: &[u8],
-) -> crate::handshake::Pending<'a> {
-    let Packet::Challenge { nonce, cookie, ct } = Packet::parse(challenge).unwrap() else {
-        panic!()
-    };
-    assert_eq!(*nonce, attempt.nonce);
-    attempt.answer(cookie, ct)
+fn keys() -> (Identity, PublicKey) {
+    (
+        Identity::from_seed(&[4; 64]),
+        Identity::from_seed(&[9; 64]).public_key().clone(),
+    )
 }
 
-#[test]
-fn cookie_issued_just_before_rotation_survives_one_full_epoch() {
-    let client = Identity::from_seed(&[1; 64]);
-    let pin = Identity::from_seed(&[9; 64]);
-    let start = Instant::now();
-    let issued = start + Duration::from_millis(4999);
-    let from = "127.0.0.1:1000".parse().unwrap();
-    let (initiator, mut responder) = setup(
-        &client,
-        pin.public_key(),
-        [client.public_key().clone()],
-        start,
-    );
-    let attempt = initiator.start();
-    let challenge = responder
-        .challenge(Packet::parse(&attempt.init).unwrap(), from, issued)
-        .unwrap();
-    let pending = answer(attempt, &challenge);
-    let auth = || Packet::parse(&pending.auth).unwrap();
-    assert!(
-        responder
-            .acknowledge(auth(), from, issued + Duration::from_secs(5))
-            .is_some()
-    );
-    assert!(
-        responder
-            .acknowledge(auth(), from, start + Duration::from_secs(10))
-            .is_none()
-    );
+fn server(peers: impl IntoIterator<Item = PublicKey>, now: Instant) -> Responder {
+    Responder::new(Identity::from_seed(&[9; 64]), APP, peers, now)
 }
 
-#[test]
-fn unknown_or_ambiguous_references_do_not_create_sessions() {
-    let client = Identity::from_seed(&[1; 64]);
-    let pin = Identity::from_seed(&[9; 64]);
-    let now = Instant::now();
-    let from = "127.0.0.1:1000".parse().unwrap();
-    let key = client.public_key().clone();
-    for peers in [vec![pin.public_key().clone()], vec![key.clone(), key]] {
-        let (initiator, mut responder) = setup(&client, pin.public_key(), peers, now);
-        let attempt = initiator.start();
-        let challenge = responder
-            .challenge(Packet::parse(&attempt.init).unwrap(), from, now)
-            .unwrap();
-        let pending = answer(attempt, &challenge);
-        assert!(
-            responder
-                .acknowledge(Packet::parse(&pending.auth).unwrap(), from, now)
-                .is_none()
-        );
-        assert!(responder.sessions.is_empty());
-    }
-}
-
-#[test]
-fn knowing_a_valid_reference_only_creates_pending_state() {
-    let victim = Identity::from_seed(&[1; 64]);
-    let pin = Identity::from_seed(&[9; 64]);
-    let mut sender = Identity::from_seed(&[2; 64]);
-    // Send the public reference for a key the sender does not possess.
-    sender.public = victim.public_key().clone();
-    let now = Instant::now();
-    let from = "127.0.0.1:1000".parse().unwrap();
-    let (initiator, mut responder) = setup(
-        &sender,
-        pin.public_key(),
-        [victim.public_key().clone()],
-        now,
-    );
-    let attempt = initiator.start();
-    let challenge = responder
-        .challenge(Packet::parse(&attempt.init).unwrap(), from, now)
-        .unwrap();
-    let pending = answer(attempt, &challenge);
-    let ack = responder
-        .acknowledge(Packet::parse(&pending.auth).unwrap(), from, now)
-        .unwrap();
-    assert!(
-        pending
-            .finish(Packet::parse(ack).unwrap(), from, now)
-            .is_none()
-    );
-    let session = responder.sessions.values().next().unwrap();
-    assert!(!session.confirmed());
-    assert!(session.expired(now + Duration::from_secs(30)));
+fn flip(bytes: &[u8], at: usize) -> Vec<u8> {
+    let mut copy = bytes.to_vec();
+    copy[at] ^= 1;
+    copy
 }
 
 fn check_length(bytes: &[u8], len: usize) {
     assert_eq!(bytes.len(), len);
+    assert!(len <= 1232);
     assert!(Packet::parse(&bytes[..len - 1]).is_none());
     assert!(Packet::parse(&[bytes, &[0]].concat()).is_none());
+    assert!(Packet::parse(&flip(bytes, 0)).is_none());
 }
 
 #[test]
-fn handshake_binds_keys_application_and_endpoint() {
-    let client = Identity::from_seed(&[7; 64]);
-    let pin = Identity::from_seed(&[9; 64]);
+fn no_state_until_both_checks_pass() {
+    let (a, pin) = keys();
     let now = Instant::now();
-    let from = "127.0.0.1:1000".parse().unwrap();
-    let elsewhere = "127.0.0.1:1001".parse().unwrap();
-    let (initiator, mut responder) = setup(
-        &client,
-        pin.public_key(),
-        [client.public_key().clone()],
-        now,
-    );
-    let attempt = initiator.start();
-    let init = &attempt.init;
-    check_length(init, 1218);
-    assert_eq!(&init[18..34], &attempt.nonce);
-    assert_ne!(&init[34..], &client.public_key().to_bytes());
-    assert_ne!(&init[34..], &initiator.start().init[34..]);
-    let legacy = wire::packet(
-        wire::INIT,
-        &[&APP, &pin.public_key().id()[..14], &init[18..]],
-    );
-    assert!(Packet::parse(&legacy).is_none());
-    for wrong in [
-        Initiator::new(&client, pin.public_key(), *b"com.acme.echo/v2"),
-        Initiator::new(&client, client.public_key(), APP),
-    ] {
-        let wrong = wrong.start().init;
-        assert_ne!(&init[2..18], &wrong[2..18]);
+    let src = addr(1111);
+    let mut b = server([a.public_key().clone()], now);
+    let i = Initiator::new(&a, &pin, APP);
+    let attempt = i.start();
+    check_length(&attempt.init, 1232);
+    assert_ne!(&attempt.init[1200..1216], a.public_key().identity_ref());
+    assert!(Packet::parse(&flip(&attempt.init, 1122)).is_none());
+    for off in [2, 18, 34, 1200, 1231] {
         assert!(
-            responder
-                .challenge(Packet::parse(&wrong).unwrap(), from, now)
+            b.challenge(parse(&flip(&attempt.init, off)), src, now)
                 .is_none()
         );
     }
-    let mut invalid = init.clone();
-    invalid[34..36].fill(0xff);
+    let wrong_target = Initiator::new(&a, a.public_key(), APP).start();
+    assert!(b.challenge(parse(&wrong_target.init), src, now).is_none());
+    let wrong = Initiator::new(&a, &pin, [1; 16]).start();
+    assert!(b.challenge(parse(&wrong.init), src, now).is_none());
+    let challenge = b.challenge(parse(&attempt.init), src, now).unwrap();
+    check_length(&challenge, 1228);
+    assert!(i.start().answer(parse(&challenge)).is_none());
+    for off in [2, 26, 105, 106, 1194, 1227] {
+        assert!(attempt.answer(parse(&flip(&challenge, off))).is_none());
+    }
+    let pending = attempt.answer(parse(&challenge)).unwrap();
+    check_length(&pending.auth, 938);
+    assert_eq!(&pending.auth[2..106], &challenge[2..106]);
+    for off in [2, 26, 105, 106, 905, 906, 937] {
+        assert!(
+            b.acknowledge(parse(&flip(&pending.auth, off)), src, now)
+                .is_none()
+        );
+    }
+    for other in [addr(2222), "127.0.0.2:1111".parse().unwrap()] {
+        assert!(b.acknowledge(parse(&pending.auth), other, now).is_none());
+    }
+    assert_eq!(b.state_counts(), (0, 0, 0));
+    let ack = b
+        .acknowledge(parse(&pending.auth), src, now)
+        .unwrap()
+        .to_vec();
+    check_length(&ack, 834);
+    assert_eq!(&ack[2..18], &pending.auth[2..18]);
+    assert_eq!(b.state_counts(), (1, 0, 1));
+    assert_eq!(ack, b.acknowledge(parse(&pending.auth), src, now).unwrap());
     assert!(
-        responder
-            .challenge(Packet::parse(&invalid).unwrap(), from, now)
+        b.acknowledge(parse(&flip(&pending.auth, 137)), src, now)
             .is_none()
     );
-
-    let challenge = responder
-        .challenge(Packet::parse(init).unwrap(), from, now)
-        .unwrap();
-    check_length(&challenge, 1210);
-    assert!(responder.sessions.is_empty());
-    let pending = answer(attempt, &challenge);
-    check_length(&pending.auth, 1226);
-    assert_ne!(
-        &pending.auth[1194..1210],
-        client.public_key().identity_ref()
-    );
-    let auth = || Packet::parse(&pending.auth).unwrap();
-    for offset in [2, 26, 105, 106, 1194, 1225] {
-        let mut wrong = pending.auth.clone();
-        wrong[offset] ^= 1;
-        assert!(
-            responder
-                .acknowledge(Packet::parse(&wrong).unwrap(), from, now)
-                .is_none()
-        );
-    }
-    assert!(responder.acknowledge(auth(), elsewhere, now).is_none());
-    assert!(responder.sessions.is_empty());
-    let ack = responder.acknowledge(auth(), from, now).unwrap().to_vec();
-    check_length(&ack, 1212);
-    assert_eq!(&ack[2..18], &pending.auth[2..18]);
-    assert!(Packet::parse(&ack[..68]).is_none());
-    for offset in [2, 18, 42, 1130, 1148, 1164, 1211] {
-        let mut wrong = ack.clone();
-        wrong[offset] ^= 1;
+    for off in [2, 17, 18, 785, 786, 801, 802, 833] {
         assert!(
             pending
-                .finish(Packet::parse(&wrong).unwrap(), elsewhere, now)
+                .finish(parse(&flip(&ack, off)), addr(9000), now)
                 .is_none()
         );
     }
-    let established = pending
-        .finish(Packet::parse(&ack).unwrap(), elsewhere, now)
+    let established = pending.finish(parse(&ack), addr(9000), now).unwrap();
+    assert_eq!(established.observed, src);
+    let client = established.session;
+    let sid = client.id();
+    let first = client.data(&[7; 1174]);
+    assert_eq!(first.len(), 1232);
+    assert_eq!(first[1], wire::DATA);
+    let session = b.sessions.get_mut(&sid).unwrap();
+    for off in [2, 18, 41, 42, 1216, 1231] {
+        assert!(receive(session, src, &flip(&first, off), now).is_none());
+    }
+    assert!(receive(session, addr(2222), &first, now).is_none());
+    assert!(!session.confirmed());
+    assert!(matches!(receive(session,src,&first,now),Some(Incoming::Data(p)) if p == [7;1174]));
+    assert_eq!(b.state_counts(), (0, 1, 1));
+    assert_eq!(ack, b.acknowledge(parse(&pending.auth), src, now).unwrap());
+    let session = b.sessions.get_mut(&sid).unwrap();
+    assert_eq!(session.peer_id(), a.public_key().id());
+    let data = client.data(b"payload");
+    for off in [2, 18, 42, 64] {
+        assert!(receive(session, src, &flip(&data, off), now).is_none());
+    }
+    assert!(receive(session, addr(2222), &data, now).is_none());
+    assert!(receive(session, src, &session.data(b"reflected"), now).is_none());
+    for _ in 0..2 {
+        assert!(matches!(receive(session,src,&data,now),Some(Incoming::Data(p)) if p==b"payload"));
+    }
+    b.sessions.remove(&sid);
+    assert!(b.acknowledge(parse(&pending.auth), src, now).is_none());
+}
+
+#[test]
+fn claiming_another_validators_key_cannot_charge_their_quota() {
+    let (victim, pin) = keys();
+    let impostor = Identity {
+        key: Identity::from_seed(&[99; 64]).key,
+        public: victim.public_key().clone(),
+    };
+    let now = Instant::now();
+    let src = addr(1234);
+    let mut b = server([victim.public_key().clone()], now);
+    let attempt = Initiator::new(&impostor, &pin, APP).start();
+    let reply = b.challenge(parse(&attempt.init), src, now).unwrap();
+    let bad = attempt.answer(parse(&reply)).unwrap();
+    assert!(b.acknowledge(parse(&bad.auth), src, now).is_none());
+    assert_eq!(b.state_counts(), (0, 0, 0));
+    for peers in [vec![], vec![victim.public_key().clone(); 2]] {
+        assert!(
+            server(peers, now)
+                .challenge(parse(&attempt.init), src, now)
+                .is_none()
+        );
+    }
+}
+
+#[test]
+fn authentication_is_per_identity_across_addresses() {
+    let (a, pin) = keys();
+    let other = Identity::from_seed(&[8; 64]);
+    let now = Instant::now();
+    let mut b = server([a.public_key().clone(), other.public_key().clone()], now);
+    for port in 1u16..=10 {
+        let src = SocketAddr::new(std::net::Ipv6Addr::from(u128::from(port)).into(), 1234);
+        let id = if port == 10 { &other } else { &a };
+        let attempt = Initiator::new(id, &pin, APP).start();
+        let reply = b.challenge(parse(&attempt.init), src, now).unwrap();
+        let pending = attempt.answer(parse(&reply)).unwrap();
+        let ack = b.acknowledge(parse(&pending.auth), src, now);
+        assert_eq!(ack.is_some(), port != 9);
+        if port == 1 {
+            let ready = pending
+                .finish(parse(ack.unwrap()), addr(9000), now)
+                .unwrap();
+            let pong = ready.session.pong(&ready.token);
+            let session = b.sessions.get_mut(&ready.session.id()).unwrap();
+            assert!(receive(session, src, &pong, now).is_none());
+            assert!(session.confirmed());
+        }
+    }
+    assert_eq!(b.state_counts(), (8, 1, 9));
+}
+
+#[test]
+fn cookie_rotation_and_pending_expiry() {
+    let (a, pin) = keys();
+    let now = Instant::now();
+    let later = |s| now + Duration::from_secs(s);
+    let src = addr(5555);
+    let mut b = server([a.public_key().clone()], now);
+    let attempt = Initiator::new(&a, &pin, APP).start();
+    let challenge = b
+        .challenge(parse(&attempt.init), src, now + Duration::from_millis(4999))
         .unwrap();
-    assert_eq!(established.observed, from);
-    let sid = established.session.id();
-    let later = now + Duration::from_secs(5);
-    assert_eq!(responder.acknowledge(auth(), from, later).unwrap(), ack);
-    assert!(responder.acknowledge(auth(), elsewhere, later).is_none());
-    let mut conflict = pending.auth.clone();
-    conflict[106] ^= 1;
+    let pending = attempt.answer(parse(&challenge)).unwrap();
+    let ack = b
+        .acknowledge(parse(&pending.auth), src, later(9))
+        .unwrap()
+        .to_vec();
     assert!(
-        responder
-            .acknowledge(Packet::parse(&conflict).unwrap(), from, later)
+        b.acknowledge(parse(&pending.auth), src, later(10))
             .is_none()
     );
-    assert_eq!(responder.sessions.len(), 1);
-    let session = responder.sessions.get_mut(&sid).unwrap();
-    assert!(!session.confirmed());
-    assert_eq!(session.deadline(), now + Duration::from_secs(15));
-    let pong = established.session.pong(&established.token);
-    receive(session, from, &pong, later);
-    assert!(session.confirmed());
-    assert_eq!(session.deadline(), later + Duration::from_secs(30));
-    assert_eq!(responder.acknowledge(auth(), from, later).unwrap(), ack);
-    assert!(responder.sessions[&sid].confirmed());
-    responder.sessions.remove(&sid);
-    assert!(responder.acknowledge(auth(), from, later).is_none());
-    assert!(responder.sessions.is_empty());
+    let established = pending.finish(parse(&ack), addr(9000), later(9)).unwrap();
+    let first = established.session.data(&[]);
+    let session = b.sessions.get_mut(&established.session.id()).unwrap();
+    assert!(matches!(session.tick(later(23)), Timer::Wait));
+    assert!(matches!(session.tick(later(24)), Timer::Send(p) if p[1] == wire::PING));
+    assert!(matches!(session.tick(later(25)), Timer::Wait));
+    assert!(receive(session, src, &first, later(39)).is_none());
+    assert!(matches!(session.tick(later(39)), Timer::Retire));
 }
 
 fn receive(
@@ -459,77 +363,166 @@ fn only_a_current_pong_resets_consecutive_misses() {
     assert!(matches!(client.tick(later(150)), Timer::Retire));
 }
 
-// Build the responder's transcript from wire bytes, independently of Schedule.
-// Two implementations that hash the same wrong fields would still echo data.
+#[tokio::test]
+async fn client_retries_missing_flights() {
+    use tokio::{net::UdpSocket, time::timeout};
+    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let addr = socket.local_addr().unwrap();
+    let identity = Identity::from_seed(&[4; 64]);
+    let server = Identity::from_seed(&[8; 64]);
+    let pin = PublicKey::from_bytes(&server.public_key().to_bytes()).unwrap();
+    let mut responder =
+        Responder::new(server, APP, [identity.public_key().clone()], Instant::now());
+    let peer = async {
+        let mut buf = [0; 1232];
+        let (size, from) = socket.recv_from(&mut buf).await.unwrap();
+        let first = buf[..size].to_vec();
+        socket.connect(from).await.unwrap();
+        let size = socket.recv(&mut buf).await.unwrap(); // First INIT was lost.
+        assert_eq!(&buf[2..18], &first[2..18]);
+        assert_ne!(&buf[18..34], &first[18..34]);
+        assert_ne!(&buf[34..size], &first[34..]);
+        let nonce = buf[18..34].to_vec();
+        let challenge = responder
+            .challenge(Packet::parse(&buf[..size]).unwrap(), from, Instant::now())
+            .unwrap();
+        let challenge_sent = Instant::now();
+        socket.send(&flip(&challenge, 1227)).await.unwrap();
+        socket.send(&challenge).await.unwrap();
+        let size = socket.recv(&mut buf).await.unwrap();
+        let auth = buf[..size].to_vec();
+        let old_ack = responder
+            .acknowledge(Packet::parse(&auth).unwrap(), from, Instant::now())
+            .unwrap()
+            .to_vec();
+        assert_eq!(responder.state_counts(), (1, 0, 1));
+        // Withhold ACK through the first two timeouts to exercise backoff.
+        for seconds in [1, 3] {
+            let size = socket.recv(&mut buf).await.unwrap();
+            assert!(challenge_sent.elapsed() >= Duration::from_secs(seconds));
+            assert_eq!(&buf[..size], auth);
+        }
+        socket.send(&challenge).await.unwrap();
+        let size = socket.recv(&mut buf).await.unwrap();
+        assert_eq!(&buf[..size], auth);
+
+        // The AUTH window has closed. Start a fresh exchange.
+        let size = socket.recv(&mut buf).await.unwrap();
+        let init = Packet::parse(&buf[..size]).unwrap();
+        assert!(matches!(init, Packet::Init { .. }));
+        assert_ne!(&buf[18..34], nonce);
+        let challenge = responder.challenge(init, from, Instant::now()).unwrap();
+        socket.send(&challenge).await.unwrap();
+        let size = socket.recv(&mut buf).await.unwrap();
+        let ack = responder
+            .acknowledge(Packet::parse(&buf[..size]).unwrap(), from, Instant::now())
+            .unwrap();
+        socket.send(&old_ack).await.unwrap();
+        socket.send(ack).await.unwrap();
+        let size = socket.recv(&mut buf).await.unwrap();
+        assert_eq!(size, 1232);
+        assert_eq!(buf[1], wire::DATA);
+        let sid: wire::SessionId = buf[2..18].try_into().unwrap();
+        // Drop the first DATA and trigger the initial probe without
+        // waiting 15 wall-clock seconds. Only a PONG should follow.
+        let session = responder.sessions.get_mut(&sid).unwrap();
+        let Timer::Send(ping) = session.tick(session.deadline()) else {
+            panic!()
+        };
+        socket.send(&ping).await.unwrap();
+        let size = socket.recv(&mut buf).await.unwrap();
+        assert_eq!(size, 74);
+        assert_eq!(buf[1], wire::PONG);
+        assert!(receive(session, from, &buf[..size], Instant::now()).is_none());
+        assert!(session.confirmed());
+        sid
+    };
+    timeout(Duration::from_secs(10), async {
+        let (client, id) = tokio::join!(
+            crate::Client::connect_with_data(addr, &identity, &pin, APP, &[42; 1174]),
+            peer
+        );
+        assert_eq!(client.unwrap().session_id(), id);
+    })
+    .await
+    .unwrap();
+}
+
+// Independently reconstruct the key schedule from the wire so matching
+// mistakes at both endpoints cannot pass a loopback test.
 #[test]
-fn initiator_matches_the_specification_and_checks_the_inner_mac() {
+fn initiator_matches_wire_equations() {
     use crate::crypto::{hash, mac, open, open_with_nonce, seal_with_nonce};
     use ml_kem::{Decapsulate, Encapsulate};
-
-    let client = Identity::from_seed(&[4; 64]);
-    let server = Identity::from_seed(&[8; 64]);
-    let a = client.public_key().id();
-    let b = server.public_key().id();
-    let attempt = Initiator::new(&client, server.public_key(), APP).start();
-    let target = hash(&[b"ADP-target\x01", &APP, b]);
-    assert_eq!(&attempt.init[2..18], &target[..16]);
-    let epk = PublicKey::from_bytes(&attempt.init[34..]).unwrap();
-    let (ct_e, ss_e) = epk.key.encapsulate();
-    let t_e = hash(&[&attempt.init, &ct_e]);
-    let k_e = mac(&ss_e, b"ephemeral", &[&t_e, b]);
-    let cookie = [0x33; 104];
-    let pending = attempt.answer(&cookie, (&ct_e).into());
-    let auth = pending.auth.as_slice();
-    assert_eq!(&auth[2..106], &cookie);
-    let ct_b: &[u8; 1088] = auth[106..1194].try_into().unwrap();
-    let ss_b = server.key.decapsulate(ct_b.into());
-    let aad_r = &auth[..1194];
-    let t_b = hash(&[&t_e, &APP, b, aad_r]);
-    let k_b = mac(&[k_e.as_slice(), &ss_b].concat(), b"responder", &[&t_b]);
-    let k_ref = mac(k_b.as_ref(), b"reference", &[]);
-    let nonce = mac(k_b.as_ref(), b"reference-nonce", &[]);
-    let reference = open_with_nonce(
-        &k_ref,
-        nonce[..24].try_into().unwrap(),
-        aad_r,
-        &auth[1194..],
-    )
-    .unwrap();
-    assert_eq!(reference, a[..16]);
-    let k_ack = mac(k_b.as_ref(), b"ack", &[]);
-
-    let (ct_a, ss_a) = client.public_key().key.encapsulate();
-    let observed = wire::address("127.0.0.1:7777".parse().unwrap());
-    let token = [0x55; 16];
-    let aad = [&[1, 4][..], &cookie[..16]].concat();
-    let addr = "[::1]:8000".parse().unwrap();
-    for valid in [false, true] {
-        let nonce = [u8::from(valid); 24];
-        let t_a = hash(&[
-            &t_b, auth, &aad, &nonce, &ct_a, &observed, &token, &APP, a, b,
-        ]);
-        let master = mac(&[k_b.as_slice(), &ss_a].concat(), b"master", &[&t_a]);
-        let sid = &mac(master.as_ref(), b"sid", &[])[..16];
-        let mut tag = mac(master.as_ref(), b"sack", &[&t_a, sid]);
-        if !valid {
-            tag[0] ^= 1;
-        }
-        let plain = [ct_a.as_slice(), &observed, &token, tag.as_ref()].concat();
-        let body = seal_with_nonce(&k_ack, &nonce, &aad, &plain);
-        let ack = [aad.as_slice(), &nonce, &body].concat();
-        let established = pending.finish(Packet::parse(&ack).unwrap(), addr, Instant::now());
-        if !valid {
-            assert!(established.is_none());
-            continue;
-        }
-        let established = established.unwrap();
-        assert_eq!(established.token, token);
-        assert_eq!(established.session.id(), sid);
-        let data = established.session.data(b"first");
-        assert_eq!(&data[2..18], sid);
-        let key = mac(master.as_ref(), b"a2b", &[]);
-        assert_eq!(open(&key, &data[..18], &data[18..]).unwrap(), b"first");
-    }
+    let (a, pin) = keys();
+    let b = Identity::from_seed(&[9; 64]);
+    let attempt = Initiator::new(&a, &pin, APP).start();
+    let init = &attempt.init;
+    let id_a = a.public_key().id();
+    let id_b = pin.id();
+    assert_eq!(&init[2..18], &hash(&[b"ADP-target\x01", &APP, id_b])[..16]);
+    assert_eq!(&init[1122..1200], &[0; 78]);
+    let ct_b: &wire::Ciphertext = init[34..1122].try_into().unwrap();
+    let sb = b.key.decapsulate(ct_b.into());
+    let kr = mac(&sb, b"reference", &[]);
+    let nr = mac(&sb, b"reference-nonce", &[]);
+    let r = open_with_nonce(&kr, nr.first_chunk().unwrap(), &init[..1200], &init[1200..]).unwrap();
+    assert_eq!(r, &id_a[..16]);
+    let (ct_a, sa) = a.public_key().key.encapsulate();
+    let src = wire::address(addr(4040));
+    let cookie = [3; 104];
+    let nc = &cookie[..24];
+    let t = hash(&[init, &ct_a, &src, nc, &APP, id_a, id_b]);
+    let early = mac(&[sa.as_slice(), sb.as_slice()].concat(), b"auth", &[&t]);
+    let kc = mac(&sb, b"challenge", &[&hash(&[init])]);
+    let mut challenge = wire::packet(wire::CHALLENGE, &[&cookie]);
+    let plain = [ct_a.as_slice(), &src].concat();
+    challenge.extend(seal_with_nonce(
+        &kc,
+        nc.try_into().unwrap(),
+        &challenge,
+        &plain,
+    ));
+    let pending = attempt.answer(parse(&challenge)).unwrap();
+    assert_eq!(
+        &pending.auth[906..],
+        mac(
+            early.as_ref(),
+            b"client",
+            &[&pending.auth[..906], &APP, id_a, id_b]
+        )
+        .as_ref()
+    );
+    use ml_kem::{EncapsulationKey512, TryKeyInit};
+    let epk = EncapsulationKey512::new_from_slice(&pending.auth[106..906]).unwrap();
+    let (ct_e, ss_e) = epk.encapsulate();
+    let token = [7; 16];
+    let mut ack = wire::packet(wire::ACK, &[&cookie[..16], &ct_e, &token]);
+    let t_final = hash(&[&pending.auth, &ack]);
+    let master = mac(
+        &[early.as_slice(), ss_e.as_slice()].concat(),
+        b"master",
+        &[&t_final],
+    );
+    let sid = &mac(master.as_ref(), b"sid", &[])[..16];
+    let tag = mac(master.as_ref(), b"server", &[&t_final, sid]);
+    ack.extend_from_slice(tag.as_ref());
+    let ready = pending
+        .finish(parse(&ack), addr(5050), Instant::now())
+        .unwrap();
+    assert_eq!(ready.token, token);
+    assert_eq!(ready.session.id(), sid);
+    let first = ready.session.data(b"test");
+    let tx = mac(master.as_ref(), b"a2b", &[]);
+    assert_eq!(open(&tx, &first[..18], &first[18..]).unwrap(), b"test");
+    let rx = mac(master.as_ref(), b"b2a", &[]);
+    let mut record = wire::packet(wire::DATA, &[sid]);
+    record.extend(crate::crypto::seal(&rx, &record, b"reply"));
+    let mut session = ready.session;
+    assert!(
+        matches!(receive(&mut session, addr(5050), &record, Instant::now()),
+        Some(Incoming::Data(p)) if p == b"reply")
+    );
 }
 
 #[tokio::test]
@@ -561,7 +554,7 @@ async fn server_hides_pending_sessions_and_delivers_the_confirming_datagram() {
         socket.connect(addr).await.unwrap();
         let attempt = Initiator::new(&client, &pin, APP).start();
         let challenge = exchange(&socket, &mut server, &attempt.init).await;
-        let pending = answer(attempt, &challenge);
+        let pending = attempt.answer(parse(&challenge)).unwrap();
         let ack = exchange(&socket, &mut server, &pending.auth).await;
         let established = pending
             .finish(Packet::parse(&ack).unwrap(), addr, Instant::now())

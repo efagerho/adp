@@ -23,8 +23,7 @@ pub type AppId = [u8; 16];
 pub type SessionId = [u8; 16];
 pub(crate) type Cookie = [u8; 104];
 pub(crate) type Ciphertext = [u8; 1088];
-pub(crate) const REF_AAD_LEN: usize = 2 + 104 + 1088;
-pub(crate) const ACK_AAD_LEN: usize = 2 + 16;
+pub(crate) const REF_AAD_LEN: usize = 2 + 16 + 16 + 1088 + 78;
 
 pub(crate) const VERSION: u8 = 1;
 pub(crate) const INIT: u8 = 1;
@@ -59,24 +58,26 @@ pub(crate) enum Packet<'a> {
     Init {
         bytes: &'a [u8],
         hint: &'a [u8; 16],
-        nonce: &'a [u8; 16],
-        epk: &'a [u8; 1184],
+        ct: &'a Ciphertext,
+        encrypted_ref: &'a [u8; 32],
     },
     Challenge {
-        nonce: &'a [u8; 16],
         cookie: &'a Cookie,
-        ct: &'a Ciphertext,
+        header: &'a [u8],
+        encrypted: &'a [u8],
     },
     Auth {
         bytes: &'a [u8],
         cookie: &'a Cookie,
-        ct: &'a Ciphertext,
-        encrypted_ref: &'a [u8; 32],
+        epk: &'a [u8; 800],
+        proof: &'a [u8; 32],
     },
     Ack {
-        prefix: &'a [u8; 16],
         header: &'a [u8],
-        ciphertext: &'a [u8],
+        prefix: &'a [u8; 16],
+        ct: &'a [u8; 768],
+        token: &'a [u8; 16],
+        proof: &'a [u8; 32],
     },
     Record(Record<'a>),
 }
@@ -100,27 +101,37 @@ impl<'a> Packet<'a> {
             return None;
         };
         Some(match (kind, bytes.len()) {
-            (INIT, 1218) => Self::Init {
+            (INIT, 1232) => {
+                let hint = take(&mut body)?;
+                let _nonce = take::<16>(&mut body)?;
+                let ct = take(&mut body)?;
+                if take::<78>(&mut body)? != &[0; 78] {
+                    return None;
+                }
+                Self::Init {
+                    bytes,
+                    hint,
+                    ct,
+                    encrypted_ref: take(&mut body)?,
+                }
+            }
+            (CHALLENGE, 1228) => Self::Challenge {
+                cookie: take(&mut body)?,
+                header: &bytes[..106],
+                encrypted: body,
+            },
+            (AUTH, 938) => Self::Auth {
                 bytes,
-                hint: take(&mut body)?,
-                nonce: take(&mut body)?,
+                cookie: take(&mut body)?,
                 epk: take(&mut body)?,
+                proof: take(&mut body)?,
             },
-            (CHALLENGE, 1210) => Self::Challenge {
-                nonce: take(&mut body)?,
-                cookie: take(&mut body)?,
-                ct: take(&mut body)?,
-            },
-            (AUTH, 1226) => Self::Auth {
-                bytes,
-                cookie: take(&mut body)?,
-                ct: take(&mut body)?,
-                encrypted_ref: take(&mut body)?,
-            },
-            (ACK, 1212) => Self::Ack {
+            (ACK, 834) => Self::Ack {
+                header: &bytes[..802],
                 prefix: take(&mut body)?,
-                header: &bytes[..ACK_AAD_LEN + 24],
-                ciphertext: &bytes[ACK_AAD_LEN + 24..],
+                ct: take(&mut body)?,
+                token: take(&mut body)?,
+                proof: take(&mut body)?,
             },
             (DATA, 58..) | (PING | PONG, 74) => Self::Record(Record {
                 kind,

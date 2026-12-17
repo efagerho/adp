@@ -1,36 +1,46 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="720" height="148" viewBox="0 0 720 148" role="img" aria-labelledby="title description">
   <title id="title">INIT packet layout</title>
-  <desc id="description">INIT packet from A to B, 1,218 bytes. Version, Type, Target_Hint, Nonce_A and epk_A begin at offsets 0, 1, 2, 18 and 34.</desc>
-  <rect width="720" height="148" rx="8" fill="#ffffff"/>
-  <rect x="28" y="12" width="124" height="32" rx="6" fill="#155e63"/>
-  <text x="90" y="34" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="17" fill="#ffffff" font-weight="bold">INIT</text>
+  <desc id="description">INIT, A → B, 1,232 bytes. Version at 0, Type at 1, Target_Hint at 2, Nonce_A at 18, ct_B at 34, ZeroPad at 1122, {Identity_Ref} at 1200.</desc>
+  <rect x="0" y="0" width="720" height="148" rx="8" fill="#ffffff" stroke="none"/>
+  <rect x="28" y="12" width="124" height="32" rx="6" fill="#155e63" stroke="none"/>
+  <text x="90" y="34" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="17" fill="white" font-weight="bold">INIT</text>
   <text x="166" y="33" text-anchor="start" font-family="Helvetica, sans-serif" font-size="16" fill="#155e63" font-weight="bold">A → B</text>
-  <text x="692" y="33" text-anchor="end" font-family="Helvetica, sans-serif" font-size="16" fill="#172f40">1,218 bytes</text>
-  <rect x="28" y="78" width="86" height="56" fill="#e5ecef" stroke="#91a1ac"/>
+  <text x="692" y="33" text-anchor="end" font-family="Helvetica, sans-serif" font-size="16" fill="#172f40">1,232 bytes</text>
+  <rect x="28" y="78" width="84" height="56" rx="0" fill="#e5ecef" stroke="#91a1ac"/>
   <path d="M28 73 v5" stroke="#647985"/>
   <text x="28" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">0</text>
-  <text x="71" y="101" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Version</text>
-  <text x="71" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">0x01 · 1 B</text>
-  <rect x="114" y="78" width="82" height="56" fill="#e5ecef" stroke="#91a1ac"/>
-  <path d="M114 73 v5" stroke="#647985"/>
-  <text x="114" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">1</text>
-  <text x="155" y="101" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Type</text>
-  <text x="155" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">0x01 · 1 B</text>
-  <rect x="196" y="78" width="146" height="56" fill="#eff8f6" stroke="#91a1ac"/>
+  <text x="70" y="100" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Version</text>
+  <text x="70" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">0x01 · 1 B</text>
+  <rect x="112" y="78" width="84" height="56" rx="0" fill="#e5ecef" stroke="#91a1ac"/>
+  <path d="M112 73 v5" stroke="#647985"/>
+  <text x="112" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">1</text>
+  <text x="154" y="100" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Type</text>
+  <text x="154" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">0x01 · 1 B</text>
+  <rect x="196" y="78" width="107" height="56" rx="0" fill="#eff8f6" stroke="#91a1ac"/>
   <path d="M196 73 v5" stroke="#647985"/>
   <text x="196" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">2</text>
-  <text x="269" y="101" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Target_Hint</text>
-  <text x="269" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">16 B</text>
-  <rect x="342" y="78" width="146" height="56" fill="#eff8f6" stroke="#91a1ac"/>
-  <path d="M342 73 v5" stroke="#647985"/>
-  <text x="342" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">18</text>
-  <text x="415" y="101" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Nonce_A</text>
-  <text x="415" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">16 B</text>
-  <rect x="488" y="78" width="204" height="56" fill="#eff8f6" stroke="#91a1ac"/>
-  <path d="M488 73 v5" stroke="#647985"/>
-  <text x="488" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">34</text>
-  <text x="590" y="101" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">epk_A</text>
-  <text x="590" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">1,184 B</text>
+  <text x="249" y="100" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Target_Hint</text>
+  <text x="249" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">16 B</text>
+  <rect x="303" y="78" width="81" height="56" rx="0" fill="#eff8f6" stroke="#91a1ac"/>
+  <path d="M303 73 v5" stroke="#647985"/>
+  <text x="303" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">18</text>
+  <text x="343" y="100" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Nonce_A</text>
+  <text x="343" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">16 B</text>
+  <rect x="384" y="78" width="88" height="56" rx="0" fill="#eff8f6" stroke="#91a1ac"/>
+  <path d="M384 73 v5" stroke="#647985"/>
+  <text x="384" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">34</text>
+  <text x="428" y="100" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">ct_B</text>
+  <text x="428" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">1,088 B</text>
+  <rect x="472" y="78" width="80" height="56" rx="0" fill="#e5ecef" stroke="#91a1ac"/>
+  <path d="M472 73 v5" stroke="#647985"/>
+  <text x="472" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">1122</text>
+  <text x="512" y="100" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">ZeroPad</text>
+  <text x="512" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">78 B</text>
+  <rect x="552" y="78" width="140" height="56" rx="0" fill="#fff5dc" stroke="#91a1ac"/>
+  <path d="M552 73 v5" stroke="#647985"/>
+  <text x="552" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">1200</text>
+  <text x="622" y="100" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">{Identity_Ref}</text>
+  <text x="622" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">16 + 16 B</text>
   <path d="M692 73 v5" stroke="#647985"/>
-  <text x="692" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">1218</text>
+  <text x="692" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">1232</text>
 </svg>

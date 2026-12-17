@@ -60,3 +60,36 @@ async fn multiple_clients_on_ipv6() {
         .unwrap()
         .unwrap();
 }
+
+#[tokio::test]
+async fn first_payload_boundaries() {
+    timeout(Duration::from_secs(5), async {
+        let app = *b"com.acme.echo/v1";
+        let b = Identity::from_seed(&[1; 64]);
+        let pin = b.public_key().clone();
+        let a = Identity::from_seed(&[2; 64]);
+        let mut server = Server::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            b,
+            app,
+            [a.public_key().clone()],
+        )
+        .await
+        .unwrap();
+        let dest = server.local_addr().unwrap();
+        for n in [0, 1, 1174, 1394, 1414] {
+            let bytes = vec![42; n];
+            let (client, received) = tokio::join!(
+                Client::connect_with_data(dest, &a, &pin, app, &bytes),
+                server.recv()
+            );
+            let client = client.unwrap();
+            let (sid, data) = received.unwrap();
+            assert_eq!(sid, client.session_id());
+            assert_eq!(data, bytes);
+            assert_eq!(server.session(&sid).unwrap().peer_id(), a.public_key().id());
+        }
+    })
+    .await
+    .unwrap();
+}

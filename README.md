@@ -25,6 +25,8 @@ The demo uses trusted public-key files in place of on-chain vote-account binding
 
 ## Sessions
 
+`INIT` encrypts the client’s identity reference. The server sends a stateless `CHALLENGE` and verifies the returned cookie, client MAC and ephemeral public key in `AUTH` before allocating a pending session. The two static keys use ML-KEM-768. The fresh ML-KEM-512 public key travels in `AUTH` and its ciphertext in `ACK`, leaving the full fifth datagram available for `DATA`.
+
 `Client::connect_with_data` sends the first application datagram as flight five, immediately after verifying `ACK`. The CLI uses this path. For an idle connection, `Client::connect` confirms with a `PONG` carrying the ACK token. Both return a persistent client with `send` and `recv`. A Tokio task answers keep-alives while the application is idle. After expiry or a local endpoint change, drop the client and connect again.
 
 `Server::bind` takes the local address, server identity, application ID and an iterator of trusted `PublicKey` values. The server dispatches datagrams by session ID.
@@ -36,8 +38,8 @@ loop {
 }
 ```
 
-`Server::recv` drives handshakes and timers. It delivers the confirming `DATA` immediately. Pending sessions stay hidden from `server.session(&sid)` and cannot send application data. After confirmation the session exposes the peer identity and verified address. Both roles share the [record and keep-alive code](adp/session.rs). The server holds up to 4,096 pending and confirmed sessions in total.
+`Server::recv` drives handshakes and timers. It delivers the confirming `DATA` immediately. Pending sessions stay hidden from `server.session(&sid)` and cannot send application data. After confirmation the session exposes the peer identity and verified address. Both roles share the [record and keep-alive code](adp/session.rs). The demo limits pending and confirmed sessions to eight per validator across all addresses and 4,096 in total.
 
 The [handshake](adp/handshake.rs) uses RustCrypto's `ml-kem`, `tiny-keccak` for SHA3-256 and KMAC256, and `chacha20poly1305` for XChaCha20-Poly1305. Run `cargo test --locked` for the protocol and loopback tests.
 
-The [Tamarin proofs](verification/README.md) cover the current handshake, key compromise, record protection and keep-alives. They check that B waits for authenticated `DATA` or a matching `PONG` before accepting A.
+The [Tamarin proofs](verification/README.md) model authenticated admission on flight three, traffic forward secrecy, key confirmation, record protection and keep-alives. They also show that later disclosure of the server’s static key exposes recorded identity references.

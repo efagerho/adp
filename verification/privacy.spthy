@@ -3,70 +3,49 @@ begin
 #include "wire.inc"
 #include "record.inc"
 
-// Publish both candidates in the same order in both worlds. The observer
-// knows which public key belongs to each validator. Only the sender changes.
+// The candidate order is fixed across worlds. Both keys are public.
 rule Directory:
-  [ Fr(~left), Fr(~right), Fr(~b), Fr(~ck) ]
+  [ Fr(~left), Fr(~right), Fr(~b), Fr(~ck), Fr(~g) ]
   -->
-  [ !Candidates(pk(~left),pk(~right),pk(~b),~ck),
+  [ !Candidates(pk(~left),pk(~right),pk(~b),~ck,~g),
     Out(<pk(~left),pk(~right),pk(~b)>) ]
 
+// An impostor can solicit INIT but needs the pinned key to answer it.
 rule Start:
-  let msg = init($app,h(bpk),~n,pk(~e))
+  let a = h(diff(x,y))
+      hdr = head($app,h(bpk),~n,aenc(~sb,bpk))
   in
-  [ !Candidates(x,y,bpk,ck), In($app), Fr(~n), Fr(~e) ]
-  -->
-  [ Request(x,y,bpk,ck,$app,~n,pk(~e)), Out(msg) ]
+  [ !Candidates(x,y,bpk,ck,g), In($app), Fr(~n), Fr(~sb) ]
+  --[ Started() ]->
+  [ Request(x,y,bpk,ck,g,$app,~n,~sb), Out(hdr), Out(refbox(~sb,hdr,a)) ]
 
-// A passive observer sees an honest exchange, including the first PONG.
-// Hold addresses, application, record type and length fixed. Output the
-// public fields separately, omitting constants and repeated values.
+// Compare the visible fields of equal-length honest exchanges, including
+// the encrypted first payload. Omit repeated values and constant tags.
 rule Honest_exchange:
   let apk = diff(x,y)
       a = h(apk)
       b = h(bpk)
-      msg = init($app,b,n,epk)
-      cte = aenc(~sse,epk)
-      te = h(<msg,cte>)
-      k = ke(~sse,te,b)
-      cookie = ticket(ck,<~pref,~tail>,$app,$src,k,te)
-      ctb = aenc(~ssb,bpk)
-      r = aad(cookie,ctb)
-      base = kb(k,~ssb,h(<te,$app,b,r>))
-      cta = aenc(~ssa,apk)
-      ta = finalhash(~pref,~na,cta,$src,~token,a)
-      m = master(base,~ssa,ta)
-      ack = ack_box(base,~pref,~na,cta,$src,~token,m)
-      pong = seal(m,'pong',~nr,~token,a2b(m))
+      msg = init(head($app,b,n,aenc(sb,bpk)),sb,a)
+      nc = <~pref,~tail>
+      cta = aenc(~sa,apk)
+      k = earlykey(~sa,sb,msg,cta,$src,nc,$app,a,b)
+      c = ticket(ck,g,nc,$app,b,$src,a,k)
+      cte = aenc(~se,pk(~e))
+      m = finalkey(k,~se,c,pk(~e),$app,a,b,~tok)
   in
-  [ Request(x,y,bpk,ck,$app,n,epk), In($src), Fr(~sse), Fr(~pref),
-    Fr(~tail), Fr(~ssb), Fr(~ssa), Fr(~na), Fr(~token), Fr(~nr) ]
+  [ Request(x,y,bpk,ck,g,$app,n,sb), In($src), Fr(~sa), Fr(~pref),
+    Fr(~tail), Fr(~e), Fr(~se), Fr(~tok), Fr(~nr) ]
   --[ HonestRun() ]->
-  [ Out(~pref), Out(~tail), Out(cookie_box(ck,<~pref,~tail>,$app,$src,k,te)),
-    Out(cte), Out(ctb), Out(reference(base,r,a)), Out(~na), Out(ack),
-    Out(sid(m)), Out(~nr), Out(pong) ]
+  [ Out(nc), Out(box(ck,g,nc,$app,b,$src,a,k)),
+    Out(challenge(sb,msg,c,cta,$src)), Out(pk(~e)),
+    Out(client(k,c,pk(~e),$app,a,b)), Out(cte), Out(~tok), Out(server(m)),
+    Out(sid(m)), Out(~nr), Out(seal(m,'data',~nr,'payload',a2b(m))) ]
 
-// An impostor can choose the cookie and a known encapsulated secret
-// after seeing INIT. A sends AUTH before it authenticates B.
-rule Chosen_challenge:
-  let a = h(diff(x,y))
-      b = h(bpk)
-      msg = init($app,b,n,epk)
-      te = h(<msg,aenc(sse,epk)>)
-      k = ke(sse,te,b)
-      r = aad(cookie,aenc(~ssb,bpk))
-      base = kb(k,~ssb,h(<te,$app,b,r>))
-  in
-  [ Request(x,y,bpk,ck,$app,n,epk), In(<cookie,sse>), Fr(~ssb) ]
-  --[ ChosenRun() ]->
-  [ Out(aenc(~ssb,bpk)), Out(reference(base,r,a)) ]
+lemma init_reachable:
+  exists-trace
+  "Ex #i. Started()@i"
 
 lemma honest_reachable:
   exists-trace
   "Ex #i. HonestRun()@i"
-
-lemma chosen_reachable:
-  exists-trace
-  "Ex #i. ChosenRun()@i"
-
 end
