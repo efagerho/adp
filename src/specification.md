@@ -2,15 +2,19 @@
 
 ## 1. Protocol Requirements and Trust Assumptions
 
-ADP provides mutually authenticated UDP datagrams between Solana validators. After **two round trips**, initiator A can send a full [`DATA`](#data) packet in flight five. At the IPv6 minimum MTU, each [handshake](#3-handshake-sequence) datagram fits in 1,232 UDP payload bytes and the first `DATA` packet can carry **1,174 application bytes**.
+ADP aims to give Solana validators a simple, low-latency way to exchange UDP datagrams with post-quantum authentication.
 
-**Responder B MUST retain no per-attempt or per-peer handshake state until it verifies the source IP and UDP port and authenticates A.** Both checks complete on [`AUTH`](#auth) in flight three. B can then limit pending sessions by validator identity, so changing IPv6 addresses cannot bypass the limit.
+1. **Handshake.** Initiator A and responder B must use post-quantum cryptography to authenticate each other and establish traffic keys.
+2. **Datagram authentication.** Each accepted UDP application datagram must authenticate its sender and bind its payload to the intended receiver.
+3. **Admission.** B MUST retain no per-attempt or per-peer handshake state until it verifies A’s source IP and UDP port and authenticates A. Both checks complete on [`AUTH`](#auth) in flight three, so changing IPv6 addresses cannot bypass per-validator limits.
+4. **Packet size.** Each [handshake](#3-handshake-sequence) datagram must fit within 1,232 UDP payload bytes at the IPv6 minimum MTU.
+5. **Latency.** After two round trips, A must be able to send 1,174 application bytes in one [`DATA`](#data) packet in flight five.
 
-The [fixed suite](#2-cryptographic-suite-and-global-state) uses static ML-KEM-768 keys for authentication and a fresh ML-KEM-512 key pair for [traffic forward secrecy](#forward-secrecy).
+<a id="setup"></a>**Trust assumption.** Before setup, both peers know and trust the bindings between validator identities and static ADP public keys recorded in on-chain vote accounts.
 
-<a id="setup"></a>**Validator keys.** Each validator `X` generates a static [ML-KEM-768](#2-cryptographic-suite-and-global-state) key pair `(pk_X, sk_X) ← KeyGen₇₆₈()` and keeps `sk_X` private. ADP assumes each on-chain vote account binds a validator identity to its ADP public key `pk_X`. Both peers know these authenticated bindings before setup. A selects B’s key from B’s vote account. Neither peer transmits its static key.
+**Validator keys.** Each validator `X` generates a static [ML-KEM-768](#2-cryptographic-suite-and-global-state) key pair `(pk_X, sk_X) ← KeyGen₇₆₈()` for authentication. Neither peer transmits its static key.
 
-<a id="app-id"></a>**Application identity.** Both peers configure the same public, opaque 16-byte `App_ID` (e.g., ASCII `com.acme.sync/v1`). Incompatible applications or versions MUST use distinct identifiers.
+<a id="app-id"></a>**Application identity.** Both peers use the same public, opaque 16-byte `App_ID`. Incompatible applications or versions MUST use distinct identifiers.
 
 <a id="identity-ref"></a>**Target hint and identity reference.** Let `H := SHA3-256` and `pk_X` denote the 1,184-byte public key encoding. `||` denotes byte concatenation. Quoted labels are ASCII, hexadecimal constants occupy one byte and slices exclude the upper bound.
 
@@ -125,37 +129,35 @@ IPv6(a.b.c.d)        := ::ffff:a.b.c.d
 | A | `id_B` | B’s expected endpoint, checked on `ACK` | `K_A2B` | `K_B2A` |
 | B | `id_A` | A’s source endpoint, verified on `AUTH` | `K_B2A` | `K_A2B` |
 
-<a id="confirmation"></a>**Key confirmation (flight five).** After verifying `ACK`, A immediately sends [`DATA`](#data) or, if idle, a [`PONG`](#pong) carrying the derived `Token`. B activates the pending session on the first valid `DATA` or matching `PONG` from the verified endpoint. For `DATA`, B delivers that same packet’s plaintext, even if empty. Until confirmation B sends no application data. The [initial keep-alive](#8-keep-alive) bounds the wait.
+<a id="confirmation"></a>**Key confirmation (flight five).** After verifying `ACK`, A immediately sends [`DATA`](#data) or, if idle, a [`PONG`](#pong) carrying the derived `Token`. Until [confirmation or timeout](#8-keep-alive), B sends no application data and accepts only valid `DATA` or a matching `PONG` from the verified endpoint. The first such packet activates the session. B delivers a confirming `DATA` payload immediately, even if empty.
 
 ## 6. Packet Wire Formats and Byte Layouts
 
-Each packet starts with a one-byte `Version` (`0x01`) and a one-byte `Type`. Check lengths and types before processing. Apply the FIPS 203 checks to all ML-KEM public keys. Compare MACs in constant time. Silently discard packets that fail any check. Offsets start at zero and the final offset is exclusive. Field widths are schematic.
+Each packet starts with `0x01 || Type`. Check version, type and length before processing. Apply the FIPS 203 checks to all ML-KEM public keys. Compare MACs in constant time. Silently discard packets that fail any check. Offsets start at zero and the final offset is exclusive. Field widths are schematic.
 
 <div id="init"></div>
 
 [![INIT from A to B, 1,232 bytes. Target_Hint, Nonce_A, ct_B, padding and encrypted reference.](packet-layouts/init.svg)](packet-layouts/init.svg)
 
-A sends its encrypted reference and pads `INIT` with 78 zero bytes to cover the reply. B checks the hint and padding before decapsulating `ct_B`. It opens the reference and requires exactly one matching validator and public key.
+B checks `Target_Hint` and the zero padding before decapsulating `ct_B`. The decrypted reference must match exactly one validator and public key.
 
 <div id="challenge"></div>
 
 [![CHALLENGE from B to A, 1,212 bytes. Cookie and encrypted ct_A and Observed_Addr.](packet-layouts/challenge.svg)](packet-layouts/challenge.svg)
 
-<a id="cookie"></a>B returns an 88-byte address-bound cookie and challenges A’s registered key. The cookie contains a 24-byte nonce, 48 encrypted bytes and a 16-byte tag. B retains no request state.
-
-<a id="observed-addr"></a>A checks the source endpoint and opens the encrypted fields with `K_ch` and `Nonce_C`. The associated data binds the complete `INIT`. A takes `Observed_Addr` from the authenticated plaintext.
+<a id="cookie"></a>B returns an address-bound cookie and challenges A’s registered key. <a id="observed-addr"></a>A checks B’s endpoint before opening `CHALLENGE` and reading `Observed_Addr`.
 
 <div id="auth"></div>
 
 [![AUTH from A to B, 922 bytes. Cookie, epk_A and Client_MAC.](packet-layouts/auth.svg)](packet-layouts/auth.svg)
 
-A returns the cookie verbatim. B reconstructs `AAD_C` using the source of `AUTH` and opens the cookie with `K_curr` or, on failure, `K_prev`. B requires a unique match for the recovered reference, verifies `Client_MAC` and validates `epk_A` before [admission](#sid) or encapsulation.
+A returns the cookie unchanged. B reconstructs `AAD_C` using the source of `AUTH` and opens the cookie with `K_curr` or, on failure, `K_prev`. Before [admission](#sid) or encapsulation, B resolves the reference to a unique key, verifies `Client_MAC` and validates `epk_A`.
 
 <div id="ack"></div>
 
 [![ACK from B to A, 818 bytes. Cookie_Prefix, ct_E and Server_MAC.](packet-layouts/ack.svg)](packet-layouts/ack.svg)
 
-<a id="cookie-prefix"></a>B returns the 768-byte ephemeral ciphertext and authenticates the transcript. A matches the source endpoint and 16-byte cookie prefix to its attempt, decapsulates `ct_E`, derives the session keys and verifies `Server_MAC`. Only then does A accept B and send [key confirmation](#confirmation).
+<a id="cookie-prefix"></a>A matches the source endpoint and `Cookie_Prefix` to its attempt before decapsulating `ct_E`. A accepts B only after verifying `Server_MAC`.
 
 <a id="retries"></a>**Retries.** A sets a finite setup deadline. On expiry it discards pending state and stops.
 
@@ -167,37 +169,43 @@ A returns the cookie verbatim. B reconstructs `AAD_C` using the source of `AUTH`
 
 [![Bidirectional DATA packet, 58 + L bytes. Version, Type, SID, Nonce, Ciphertext and Tag.](packet-layouts/data.svg)](packet-layouts/data.svg)
 
-A may send `DATA` after verifying `ACK`. B may send it after [key confirmation](#confirmation). The [transport rules](#7-fire-and-forget-data-transport-and-session-lifecycle) apply to the first datagram and all subsequent records.
+`DATA` carries one [application datagram](#7-fire-and-forget-data-transport-and-session-lifecycle) of `L` bytes.
 
 <div id="ping"></div>
 
 [![Bidirectional PING packet, 74 bytes. Fields in wire order: Version, Type, SID, Nonce, Ciphertext, Tag.](packet-layouts/ping.svg)](packet-layouts/ping.svg)
 
-`PING` (`0x06`) challenges the peer on this `SID` as part of the [keep-alive](#8-keep-alive) exchange. The AEAD plaintext is a 16-byte `Token`.
+`PING` carries the [keep-alive](#8-keep-alive) challenge `Token`.
 
 <div id="pong"></div>
 
 [![Bidirectional PONG packet, 74 bytes. Fields in wire order: Version, Type, SID, Nonce, Ciphertext, Tag.](packet-layouts/pong.svg)](packet-layouts/pong.svg)
 
-`PONG` (`0x07`) carries the derived `Token` for idle [confirmation](#confirmation) or echoes the token from a valid `PING` on the same `SID`.
+On an active session, answer each valid `PING` with a `PONG` echoing its `Token` on the same `SID`. See also [key confirmation](#confirmation).
 
 ## 7. Fire-and-Forget Data Transport and Session Lifecycle
 
-For each `DATA`, `PING`, or `PONG` packet, the sender samples `Nonce ← {0,1}¹⁹²` and uses the header as associated data `AAD := 0x01 || Type || SID`. It seals the plaintext under `K_tx` with that nonce and AAD, then sends `AAD || Nonce || Ciphertext || Tag`.
+The sender constructs each `DATA`, `PING` or `PONG` packet with a fresh nonce.
+
+```text
+Nonce  ← {0,1}¹⁹²
+AAD    := 0x01 || Type || SID
+Packet := AAD || Nonce || Seal(K_tx, Nonce, AAD, plaintext)
+```
 
 ADP adds 58 bytes to each `DATA` payload. With base IP headers and a 1,500-byte MTU, the largest unfragmented plaintext is 1,414 bytes over IPv4 or 1,394 bytes over IPv6. At the 1,280-byte IPv6 minimum MTU, the limit is 1,174 bytes.
 
 The receiver requires at least 58 bytes for `DATA` and exactly 74 bytes for `PING` or `PONG`. It checks that `SID` identifies a pending or active session and that `canon_addr(src_ip, src_port) = verified_addr`, then verifies the AEAD tag under `K_rx` with the same AAD. If any check fails, the receiver silently discards the packet.
 
-Pending sessions accept only [key confirmation](#confirmation). On active sessions the receiver delivers `DATA`, including empty payloads, and handles `PING` and `PONG` as [keep-alives](#8-keep-alive). No session packet changes `verified_addr`.
+For pending sessions, apply the [key confirmation rules](#confirmation). Active sessions deliver `DATA`, including empty payloads, and process [keep-alives](#8-keep-alive). ADP never retransmits application data. Session packets never change `verified_addr`.
 
 <a id="session-lifetime"></a>A live session retains its `SID` and traffic keys while both endpoints remain stable. If a peer’s local IP address or UDP port changes, it retires all sessions bound to the old endpoint. To resume after a move or expiry, A starts a fresh handshake and verifies `ACK` before sending `DATA` on the new `SID`.
 
 ## 8. Keep-alive
 
-**Initial confirmation.** B starts its first probe round with the [derived token](#4-key-derivation) when it sends `ACK`. A valid [confirmation](#confirmation) completes it. If still pending 15 seconds after the first `ACK`, B sends a [`PING`](#ping) with the same token. A answers with `PONG`. B retires an unconfirmed session 30 seconds after the first `ACK`. Neither peer retransmits application data.
+**Pending sessions.** B measures both deadlines from its first `ACK`. At 15 seconds, B sends a [`PING`](#ping) with the [derived token](#4-key-derivation) if [confirmation](#confirmation) is pending. At 30 seconds, B retires the session if still unconfirmed.
 
-**Regular rounds.** Each peer starts a round every 30 seconds, measured from `ACK` verification at A and key confirmation at B. It sends a `PING` carrying a fresh `Token ← {0,1}¹²⁸`. The receiver echoes the token in [`PONG`](#pong). After 15 seconds without a matching reply, the sender retries once with the same token and a fresh nonce.
+**Regular rounds.** Each peer sends a `PING` with a fresh `Token ← {0,1}¹²⁸` every 30 seconds, measured from `ACK` verification at A and key confirmation at B. After 15 seconds without a matching [`PONG`](#pong), the sender retries once with the same token and a fresh nonce.
 
 A round fails if no `PONG` matches the outstanding token and `SID` within 30 seconds of the first `PING`. Silently discard late or unmatched replies. Each peer retires the session after two consecutive failed regular rounds. A successful round resets the failure count.
 
@@ -205,26 +213,24 @@ A round fails if no `PONG` matches the outstanding token and `SID` within 30 sec
 
 - **Mutual authentication.** Given authentic [vote-account bindings](#setup) and secret cookie keys, `Client_MAC` proves A’s possession of `sk_A` and binds `epk_A` to A. `Server_MAC` authenticates B and confirms the session keys. The fifth flight confirms the same keys to B.
 - <a id="forward-secrecy"></a>**Post-quantum traffic forward secrecy.** For a passively recorded honest exchange, later disclosure of both static private keys exposes `k`. Recovering the traffic keys still requires `ss_E`. Once the peers erase the ephemeral secrets, this protection relies on ML-KEM-512 ([NIST Category 1](https://www.rfc-editor.org/rfc/rfc9936.html#appendix-B)).
-- **Initiator identity privacy.** A’s reference remains hidden from a passive observer who lacks both `sk_B` and the corresponding cookie key. Network metadata can still identify A.
 - <a id="return-routability"></a>**Return routability.** The cookie binds `INIT` and `AUTH` to the same observed source IP and UDP port for five to ten seconds. This assumes an off-path adversary cannot observe the challenge.
-- **Amplification.** The 1,212-byte `CHALLENGE` is smaller than the 1,232-byte `INIT`. The 818-byte `ACK` is smaller than the 922-byte `AUTH`.
+- **Amplification.** Each handshake response is smaller than its request.
 - **Session binding.** The key schedule binds both identities, `App_ID`, the encrypted reference, all three KEM ciphertexts, the ephemeral public key, cookie and observed endpoint. Directional keys separate traffic. Only flight five and subsequent packets carry `SID`.
 - **Address reporting.** `CHALLENGE` authenticates B’s view of A’s NAT mapping. A can detect an unexpected relay address if it knows its expected mapping.
 
 ## 10. Standard Security Properties Not Satisfied
 
-- **Forward secrecy of identity.** The reference is encrypted before the ephemeral exchange. Later compromise of `sk_B` reveals recorded initiator references and observed addresses.
+- **Identity and traffic privacy.** ADP hides `Identity_Ref` from passive observers who lack both `sk_B` and the corresponding cookie key. Later disclosure of `sk_B` reveals recorded references and observed addresses. Observers can test candidate `App_ID` and `pk_B` pairs against `Target_Hint`. IP addresses, ports, packet sizes and timing remain visible and may identify A.
 - **Cookie-key compromise.** Disclosure of `K_curr` or `K_prev` exposes `Identity_Ref` and `k` in cookies sealed with that key. While B accepts the key, an attacker can forge `AUTH` for any validator and source address by choosing `k`. An attacker who observes A’s `AUTH` can also use the recovered `k` to forge `ACK`. Decrypting recorded traffic from honest exchanges still requires `ss_E`.
 - **CPU exhaustion.** A valid `INIT` can cost B one ML-KEM-768 decapsulation and one ML-KEM-768 encapsulation before address verification. Identity quotas apply only after authentication.
-- **Traffic privacy.** Observers can test candidate `App_ID` and `pk_B` pairs against the public `Target_Hint`. IP addresses, ports, packet sizes and timing remain visible. Known validator endpoints can identify the initiator despite reference encryption.
 - **Intra-session replay protection.** A valid `DATA` packet can be accepted repeatedly while its `SID` is active. This includes the datagram that confirmed A’s key.
 
 ## 11. Design Rationale
 
 **Two round trips.** B verifies A’s address and identity together in flight three so A can send [`DATA`](#data) in flight five. An extra round trip would let B verify the source IP and UDP port with a [stateless cookie](https://www.rfc-editor.org/rfc/rfc9147.html#section-5.1) before performing any KEM operation.
 
-**Ephemeral KEM.** ML-KEM-768 would increase [`AUTH`](#auth) to 1,306 bytes. ML-KEM-512 keeps both `AUTH` and [`ACK`](#ack) within 1,232 bytes, at the cost of relying on a Category 1 KEM for [forward secrecy](#forward-secrecy).
+**Ephemeral KEM.** ADP version 1 adds [forward secrecy](#forward-secrecy) without an extra round trip or a smaller fifth-flight payload. A’s fresh ML-KEM-512 public key fits in [`AUTH`](#auth) and the ciphertext fits in [`ACK`](#ack). ML-KEM-768 would increase `AUTH` to 1,306 bytes.
 
 **Cookie rotation.** With [five-second key rotation](#2-cryptographic-suite-and-global-state), cookies expire after five to ten seconds without carrying a timestamp.
 
-**Payload encryption.** ADP encrypts every payload. A MAC-only option would require binding the mode selection to the authenticated transcript.
+**Payload encryption.** A MAC alone could satisfy the datagram authentication requirement. ADP version 1 uses authenticated encryption to provide confidentiality as well. Supporting both modes would require binding the mode selection to the authenticated transcript.
