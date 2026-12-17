@@ -7,8 +7,22 @@ prio:
 prio:
   regex "!KU\( (senc\(< *ke\(|~ck )"
 
+// Follow the incoming ciphertext before expanding unrelated session facts.
+tactic: echo
+presort: s
+prio:
+  regex "last|∥|IssuedToken"
+prio:
+  regex "!KU\( senc\(<'v1', 'ping'|Retry\("
+prio:
+  regex "InitialReply|WaitAck|!KU\( senc\(<aenc\("
+deprio:
+  regex "!Session|!KU\( sid\("
+
 tactic: keys
 presort: s
+prio:
+  regex "IssuedToken"
 prio:
   regex "WaitAck|WaitChallenge|!Directory|!Epoch|!Session"
 prio:
@@ -22,26 +36,9 @@ prio:
 deprio:
   regex "!KU\( ~token"
 
-builtins: asymmetric-encryption, symmetric-encryption, hashing
-
-// target16(app,b) models H("ADP-target" || 0x01 || App_ID || id_B)[0..16].
-// It is public, so an observer can test guesses for the configured pair.
-functions: target16/2, ref16/1, ke/3, kb/3, kref/1, nref/1, kack/1,
-           master/3, sid/1, a2b/1, b2a/1, sack/1
-
-// Fixed tags stand for the version and message type. All nonces and AAD
-// are authenticated inside the symbolic AEAD. Factor repeated inputs
-// out of T_A: base already commits to T_B, App_ID, id_B and AAD_R.
-// AUTH is deterministic given base, AAD_R and id_A. The MAC arguments
-// T_A and SID are fixed by the master term, so sack has a single input.
-macros:
-  init(app,b,n,epk) = <'init',target16(app,b),n,epk>,
-  ticket(ck,nc,app,src,k,t) = <nc,senc(<k,t>,<'cookie',nc,app,src,ck>)>,
-  aad(cookie,ctb) = <'auth',cookie,ctb>,
-  reference(k,r,a) = senc(ref16(a),<kref(k),nref(k),r>),
-  finalhash(pref,na,cta,obs,tok,a) = h(<'ack',pref,na,cta,obs,tok,a>),
-  reply(k,pref,na,cta,obs,tok,m) =
-     <'ack',pref,na,senc(<cta,obs,tok,sack(m)>,<'ack',pref,na,kack(k)>)>
+#include "wire.inc"
+builtins: multiset
+functions: entry/1
 
 // The authenticated vote-account directory is public. A registered
 // validator may be compromised even before the first exchange.
@@ -58,7 +55,7 @@ rule Reveal_static:
 rule New_epoch:
   [ !Identity(~b), Fr(~ck) ]
   -->
-  [ !Epoch(~b,~ck) ]
+  [ !Epoch(~b,~ck), Spent(~ck,'empty') ]
 
 rule Reveal_epoch:
   [ !Epoch(~b,~ck) ]
@@ -84,7 +81,8 @@ rule Responder_CHALLENGE:
   in
   [ !Epoch(~b,~ck), In(msg), In(<$src,$dst>),
     Fr(~sse), Fr(~pref), Fr(~tail) ]
-  --[ Issued(b,$app,$src,cookie,~ck,msg,cte), Encapsulated(h(epk),~sse) ]->
+  --[ Issued(b,$app,$src,cookie,~ck,msg,cte), Encapsulated(h(epk),~sse),
+      Sealed(~ck,<~pref,~tail>) ]->
   [ Out(<$dst,'challenge',n,cookie,cte>) ]
 
 rule Initiator_AUTH:
@@ -104,7 +102,8 @@ rule Initiator_AUTH:
   [ WaitChallenge(~a,bpk,$app,$dst,~n,~e),
     In(<$dst,'challenge',~n,cookie,cte>), Fr(~ssb) ]
   --[ SentAuth(a,b,$app,auth), SentFields(auth,msg,cte,cookie),
-      ReferenceKeys(auth,kref(base),nref(base),kack(base)), Encapsulated(b,~ssb) ]->
+      ReferenceKeys(auth,kref(base),nref(base),kack(base)), Encapsulated(b,~ssb),
+      Sealed(kref(base),nref(base)) ]->
   [ WaitAck(~a,b,$app,$dst,pref,base,auth), Out(auth) ]
 
 // The AUTH tag proves knowledge of the early secrets only. All registered
@@ -123,17 +122,18 @@ rule Responder_ACK:
       m = master(base,~ssa,ta)
       ack = reply(base,pref,~na,cta,$src,~token,m)
   in
-  [ !Epoch(~b,~ck), !Directory(apk), In(<$src,$dst>), In(auth),
+  [ !Epoch(~b,~ck), Spent(~ck,seen)[-], !Directory(apk), In(<$src,$dst>), In(auth),
     Fr(~ssa), Fr(~na), Fr(~token) ]
-  --[ UsedCookie(b,$app,$src,cookie,~ck), FirstUse(b,cookie), IssuedToken(~token),
+  --[ UsedCookie(b,$app,$src,cookie,~ck), Insert(~ck,entry(cookie),seen), IssuedToken(~token),
       Answered(a,b,$app,auth,m,$src,ack), Encapsulated(a,~ssa),
-      PendingKey(a,m) ]->
-  [ Pending(m,$src,~token), !Cache(b,$src,auth,m,ack), Out(<$dst,ack>) ]
+      PendingKey(a,m), Sealed(kack(base),~na) ]->
+  [ Spent(~ck,seen ++ entry(cookie)), !Cache(b,$src,auth,m,ack),
+    Pending(m,$src,~token), Retry('B','A',m,~token,b2a(m)), Out(<$dst,ack>) ]
 
-// Model an atomic insert into the responder's consumed-cookie table.
-// Replays can only use the byte-identical response already in the table.
-restriction consume_cookie_once:
-  "All b cookie #i #j. FirstUse(b,cookie)@i & FirstUse(b,cookie)@j ==> #i = #j"
+// A lookup tests only the current contents of this epoch's table.
+// The initial marker keeps the AC multiset nonempty.
+restriction cache_miss:
+  "All ck x rest #i. Insert(ck,x,rest ++ x)@i ==> F"
 
 // The network already has the original ACK and can replay it freely.
 rule Responder_retry:

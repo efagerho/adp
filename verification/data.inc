@@ -1,6 +1,4 @@
-// The version, type and SID are public AAD. Authenticate them and the
-// public nonce inside the ideal encryption. Role names never go on the wire.
-macros: seal(m,kind,n,p,k) = senc(<'v1',kind,sid(m),n,p>,k)
+#include "record.inc"
 
 // A fresh payload tests confidentiality. The adversary can also choose
 // known application messages, including repeats.
@@ -8,14 +6,14 @@ rule Send_private:
   let c = seal(m,'data',~n,~p,tx)
   in
   [ !Session(local,peer,m,addr,tx,rx), Fr(~n), Fr(~p) ]
-  --[ Sent(local,peer,m,'data',~n,~p,c), PrivateData(m,tx,~p) ]->
+  --[ Sent(local,peer,m,'data',~n,~p,c), PrivateData(m,tx,~p), Sealed(tx,~n) ]->
   [ Out(<'v1','data',sid(m),~n,c>) ]
 
 rule Send_known:
   let c = seal(m,'data',~n,p,tx)
   in
   [ !Session(local,peer,m,addr,tx,rx), Fr(~n), In(p) ]
-  --[ Sent(local,peer,m,'data',~n,p,c) ]->
+  --[ Sent(local,peer,m,'data',~n,p,c), Sealed(tx,~n) ]->
   [ Out(<'v1','data',sid(m),~n,c>) ]
 
 rule Receive_data:
@@ -24,6 +22,10 @@ rule Receive_data:
   [ !Session(local,peer,m,addr,tx,rx), In(<addr,'v1','data',sid(m),n,c>) ]
   --[ Received(peer,local,m,'data',n,p,c,rx) ]->
   [ ]
+
+// Retransmitting a stored packet performs no new encryption.
+lemma aead_nonce_unique:
+  "All k n #i #j. Sealed(k,n)@i & Sealed(k,n)@j ==> #i = #j"
 
 // The same sealed body must retain its session, direction and header,
 // even when the network replaces every cleartext field.

@@ -64,6 +64,19 @@ lemma auth_is_not_confirmation:
      & not (Ex u #t. StaticLeak(u)@t)
      & not (Ex u k #t. CookieLeak(u,k)@t)"
 
+// The attacker can mint a cookie for an address B never challenged.
+lemma cookie_compromise_bypasses_address:
+  exists-trace
+  "Ex b app addr cookie ck #i #j.
+     CookieLeak(b,ck)@i & UsedCookie(b,app,addr,cookie,ck)@j & i < j
+     & not (Ex u s msg cte #h. Issued(b,u,s,cookie,ck,msg,cte)@h)
+     & not (Ex u msg cte c key #h. Issued(b,u,addr,c,key,msg,cte)@h)
+     & not (Ex p #k. StaticLeak(p)@k)"
+
+lemma reference_key_used_once:
+  "All auth k nr ka auth2 nr2 ka2 #i #j.
+     ReferenceKeys(auth,k,nr,ka)@i & ReferenceKeys(auth2,k,nr2,ka2)@j ==> #i = #j"
+
 lemma unique_initiation:
   "All a b app auth a2 b2 app2 #i #j.
      SentAuth(a,b,app,auth)@i & SentAuth(a2,b2,app2,auth)@j ==> #i = #j"
@@ -75,12 +88,6 @@ lemma accepted_once:
 
 lemma confirmed_once:
   "All m k k2 #i #j. Confirmed(m,k)@i & Confirmed(m,k2)@j ==> #i = #j"
-
-lemma retry_same_master:
-  "All b addr auth m ack #r. Retried(b,addr,auth,m,ack)@r ==>
-     (Ex a app #i. Answered(a,b,app,auth,m,addr,ack)@i & i < r)
-     & (All a app m2 ack2 #j. Answered(a,b,app,auth,m2,addr,ack2)@j
-         ==> m = m2 & ack = ack2)"
 
 #include "security.inc"
 
@@ -129,5 +136,28 @@ lemma responder_confirmed_secrecy:
      (Ex #x. StaticLeak(a)@x & x < i)
      | (Ex #x #y #z. StaticLeak(a)@x & StaticLeak(b)@y & CookieLeak(b,ck)@z
           & x < u & y < u & z < u)"
+
+// Every insert preserves all entries already present in the epoch.
+// Resolve the induction hypothesis and the linear table before the KEMs.
+tactic: table
+presort: s
+prio:
+  regex "last|∥"
+prio:
+  regex "Spent\( "
+
+lemma cache_grows [use_induction,reuse,heuristic={table}]:
+  "All ck x xs y ys #i #j. Insert(ck,x,xs)@i & Insert(ck,y,ys)@j & i < j
+     ==> (Ex zs. ys = (zs ++ x))"
+
+lemma cookie_consumed_once [reuse]:
+  "All b app src c ck app2 src2 ck2 #i #j.
+     UsedCookie(b,app,src,c,ck)@i & UsedCookie(b,app2,src2,c,ck2)@j ==> #i = #j"
+
+lemma retry_same_master:
+  "All b addr auth m ack #r. Retried(b,addr,auth,m,ack)@r ==>
+     (Ex a app #i. Answered(a,b,app,auth,m,addr,ack)@i & i < r)
+     & (All a app m2 ack2 #j. Answered(a,b,app,auth,m2,addr,ack2)@j
+         ==> m = m2 & ack = ack2)"
 
 end

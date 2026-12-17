@@ -1,5 +1,5 @@
-lemma ack_token_source [sources,reuse]:
-  "All t m n c #i. Sent('A','B',m,'pong',n,t,c)@i ==>
+lemma pong_token_source [sources,reuse,heuristic={echo}]:
+  "All s r t m n c #i. Sent(s,r,m,'pong',n,t,c)@i ==>
      (Ex #j. IssuedToken(t)@j & j < i) | (Ex #j. KU(t)@j & j < i)"
 
 lemma cookie_binding:

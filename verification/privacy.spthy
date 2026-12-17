@@ -1,0 +1,72 @@
+theory ADP_v1_privacy
+begin
+#include "wire.inc"
+#include "record.inc"
+
+// Publish both candidates in the same order in both worlds. The observer
+// knows which public key belongs to each validator. Only the sender changes.
+rule Directory:
+  [ Fr(~left), Fr(~right), Fr(~b), Fr(~ck) ]
+  -->
+  [ !Candidates(pk(~left),pk(~right),pk(~b),~ck),
+    Out(<pk(~left),pk(~right),pk(~b)>) ]
+
+rule Start:
+  let msg = init($app,h(bpk),~n,pk(~e))
+  in
+  [ !Candidates(x,y,bpk,ck), In($app), Fr(~n), Fr(~e) ]
+  -->
+  [ Request(x,y,bpk,ck,$app,~n,pk(~e)), Out(msg) ]
+
+// A passive observer sees an honest exchange, including the first PONG.
+// Hold addresses, application, record type and length fixed. Output the
+// public fields separately, omitting constants and repeated values.
+rule Honest_exchange:
+  let apk = diff(x,y)
+      a = h(apk)
+      b = h(bpk)
+      msg = init($app,b,n,epk)
+      cte = aenc(~sse,epk)
+      te = h(<msg,cte>)
+      k = ke(~sse,te,b)
+      cookie = ticket(ck,<~pref,~tail>,$app,$src,k,te)
+      ctb = aenc(~ssb,bpk)
+      r = aad(cookie,ctb)
+      base = kb(k,~ssb,h(<te,$app,b,r>))
+      cta = aenc(~ssa,apk)
+      ta = finalhash(~pref,~na,cta,$src,~token,a)
+      m = master(base,~ssa,ta)
+      ack = ack_box(base,~pref,~na,cta,$src,~token,m)
+      pong = seal(m,'pong',~nr,~token,a2b(m))
+  in
+  [ Request(x,y,bpk,ck,$app,n,epk), In($src), Fr(~sse), Fr(~pref),
+    Fr(~tail), Fr(~ssb), Fr(~ssa), Fr(~na), Fr(~token), Fr(~nr) ]
+  --[ HonestRun() ]->
+  [ Out(~pref), Out(~tail), Out(cookie_box(ck,<~pref,~tail>,$app,$src,k,te)),
+    Out(cte), Out(ctb), Out(reference(base,r,a)), Out(~na), Out(ack),
+    Out(sid(m)), Out(~nr), Out(pong) ]
+
+// An impostor can choose the cookie and a known encapsulated secret
+// after seeing INIT. A sends AUTH before it authenticates B.
+rule Chosen_challenge:
+  let a = h(diff(x,y))
+      b = h(bpk)
+      msg = init($app,b,n,epk)
+      te = h(<msg,aenc(sse,epk)>)
+      k = ke(sse,te,b)
+      r = aad(cookie,aenc(~ssb,bpk))
+      base = kb(k,~ssb,h(<te,$app,b,r>))
+  in
+  [ Request(x,y,bpk,ck,$app,n,epk), In(<cookie,sse>), Fr(~ssb) ]
+  --[ ChosenRun() ]->
+  [ Out(aenc(~ssb,bpk)), Out(reference(base,r,a)) ]
+
+lemma honest_reachable:
+  exists-trace
+  "Ex #i. HonestRun()@i"
+
+lemma chosen_reachable:
+  exists-trace
+  "Ex #i. ChosenRun()@i"
+
+end

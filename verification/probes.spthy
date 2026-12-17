@@ -10,7 +10,7 @@ rule Issue_ACK:
   [ Fr(~m), Fr(~token), In(<$src,$dst>) ]
   --[ Checked(~m) ]->
   [ Pending(~m,$src,~token), AwaitAck(~m,$dst,~token),
-    Retry(~m,~token), !CanReveal(~m) ]
+    Retry('B','A',~m,~token,b2a(~m)), !CanReveal(~m) ]
 
 rule Accept_ACK:
   [ AwaitAck(m,addr,token) ]
@@ -25,40 +25,7 @@ rule Reveal:
 #include "data.inc"
 #include "confirmation.inc"
 
-// One retry of the ACK token. Conservatively allow a late retry.
-rule Retry_ping:
-  let c = seal(m,'ping',~n,~token,b2a(m))
-  in
-  [ Retry(m,~token), Fr(~n) ]
-  --[ Sent('B','A',m,'ping',~n,~token,c), RetriedProbe(m,~token) ]->
-  [ Out(<'v1','ping',sid(m),~n,c>) ]
-
-// Abstract from timer scheduling. An outstanding probe can be confirmed
-// once, and only by an authenticated PONG for its own session and token.
-rule Send_ping:
-  let c = seal(m,'ping',~n,~token,tx)
-  in
-  [ !Session(local,peer,m,addr,tx,rx), Fr(~n), Fr(~token) ]
-  --[ Sent(local,peer,m,'ping',~n,~token,c) ]->
-  [ Out(<'v1','ping',sid(m),~n,c>), Probe(local,m,~token) ]
-
-rule Receive_ping:
-  let c = seal(m,'ping',n,token,rx)
-      reply = seal(m,'pong',~nr,token,tx)
-  in
-  [ !Session(local,peer,m,addr,tx,rx), Fr(~nr),
-    In(<addr,'v1','ping',sid(m),n,c>) ]
-  --[ Received(peer,local,m,'ping',n,token,c,rx),
-      Sent(local,peer,m,'pong',~nr,token,reply) ]->
-  [ Out(<'v1','pong',sid(m),~nr,reply>) ]
-
-rule Receive_pong:
-  let c = seal(m,'pong',n,token,rx)
-  in
-  [ !Session(local,peer,m,addr,tx,rx), Probe(local,m,token),
-    In(<addr,'v1','pong',sid(m),n,c>) ]
-  --[ Received(peer,local,m,'pong',n,token,c,rx) ]->
-  [ ]
+#include "probes.inc"
 
 // A PONG echoes an input. Its token came from a sent PING or was already
 // available to the adversary when it constructed that PING.
@@ -107,11 +74,6 @@ lemma confirmation_requires_ack:
 lemma responder_waits:
   "All m n p c #i. Sent('B','A',m,'data',n,p,c)@i ==>
      (Ex kind #j. Confirmed(m,kind)@j & j < i)"
-
-lemma probe_once:
-  "All peer local m n token c k n2 c2 k2 #i #j.
-     Received(peer,local,m,'pong',n,token,c,k)@i
-     & Received(peer,local,m,'pong',n2,token,c2,k2)@j ==> #i = #j"
 
 lemma pong_confirms_ack:
   "All m n token c k #i. Received('A','B',m,'pong',n,token,c,k)@i ==>

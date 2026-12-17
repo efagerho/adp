@@ -4,7 +4,7 @@ rule Send_token_confirmation:
   let c = seal(m,'pong',~n,~token,a2b(m))
   in
   [ InitialReply(m,~token), Fr(~n) ]
-  --[ Sent('A','B',m,'pong',~n,~token,c) ]->
+  --[ Sent('A','B',m,'pong',~n,~token,c), Sealed(a2b(m),~n) ]->
   [ Out(<'v1','pong',sid(m),~n,c>) ]
 
 rule Confirm_DATA:

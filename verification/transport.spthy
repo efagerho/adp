@@ -4,6 +4,14 @@ begin
 #include "handshake.inc"
 #include "data.inc"
 #include "confirmation.inc"
+#include "probes.inc"
+
+// Every echoed token was issued in ACK or PING, or already known.
+// record_source below checks the entire packet and its direction.
+lemma ping_token_source [sources,heuristic={echo}]:
+  "All s r m n token c k #i. Received(s,r,m,'ping',n,token,c,k)@i ==>
+     (Ex #j. KU(token)@j & j < i)
+     | (Ex #j. IssuedToken(token)@j & j < i)"
 
 lemma responder_waits:
   "All m n p c #i. Sent('B','A',m,'data',n,p,c)@i ==>
@@ -24,8 +32,41 @@ lemma bidirectional_data_and_replay:
      & Sent('B','A',m,'data',n2,q,d)@t & PrivateData(m,b2a(m),q)@t
      & Received('B','A',m,'data',n2,q,d,b2a(m))@v
      & f < g & g < j & j < i & i < s & s < r & r < u & u < t & t < v
-     & not (Ex x #h. StaticLeak(x)@h)
-     & not (Ex x key #h. CookieLeak(x,key)@h)"
+     & not (Ex who #z. StaticLeak(who)@z)
+     & not (Ex who key #z. CookieLeak(who,key)@z)"
+
+// The retry of the ACK token can complete a pending handshake.
+lemma handshake_probe_recovery:
+  exists-trace
+  "Ex a b app auth m addr ack cookie ck msg cte tok n c nr d k kr #f #g #j #i #s #r #u.
+     Issued(b,app,addr,cookie,ck,msg,cte)@f
+     & SentFields(auth,msg,cte,cookie)@g & SentAuth(a,b,app,auth)@g
+     & UsedCookie(b,app,addr,cookie,ck)@j & f < g & g < j
+     & Answered(a,b,app,auth,m,addr,ack)@j & Accepted(a,b,app,auth,m,addr,ack)@i
+     & RetriedProbe(m,tok)@s & Received('B','A',m,'ping',n,tok,c,k)@r
+     & Sent('A','B',m,'pong',nr,tok,d)@r
+     & Received('A','B',m,'pong',nr,tok,d,kr)@u
+     & Confirmed(m,'pong')@u & j < i & i < s & s < r & r < u & not (a = b)
+     & not (Ex who #z. StaticLeak(who)@z)
+     & not (Ex who key #z. CookieLeak(who,key)@z)"
+
+// A regular probe round can follow confirmation by application data.
+lemma handshake_regular_probe:
+  exists-trace
+  "Ex a b app auth m addr ack cookie ck msg cte tok n c nr d k kr n0 p0 c0 k0
+      #x #g #h #f #i #j #s #r #u.
+     Issued(b,app,addr,cookie,ck,msg,cte)@x
+     & SentFields(auth,msg,cte,cookie)@g & SentAuth(a,b,app,auth)@g
+     & Answered(a,b,app,auth,m,addr,ack)@h & UsedCookie(b,app,addr,cookie,ck)@h
+     & Sent('A','B',m,'data',n0,p0,c0)@i & PrivateData(m,a2b(m),p0)@i
+     & Received('A','B',m,'data',n0,p0,c0,k0)@j
+     & x < g & g < h & h < f & f < i & i < j
+     & Accepted(a,b,app,auth,m,addr,ack)@f & Confirmed(m,'data')@j
+     & RetriedProbe(m,tok)@s & Sent('A','B',m,'ping',n,tok,c)@s & Received('A','B',m,'ping',n,tok,c,k)@r
+     & Sent('B','A',m,'pong',nr,tok,d)@r & Received('B','A',m,'pong',nr,tok,d,kr)@u
+     & j < s & s < r & r < u & not (a = b)
+     & not (Ex who #z. StaticLeak(who)@z)
+     & not (Ex who key #z. CookieLeak(who,key)@z)"
 
 #include "security.inc"
 
