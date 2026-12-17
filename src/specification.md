@@ -174,9 +174,36 @@ A round fails if no `PONG` matches the outstanding token and `SID` within 30 sec
 
 ## 10. Standard Security Properties Not Satisfied
 
-- **Forward secrecy after both static keys are compromised.** Both private keys and a recorded handshake suffice to recover `ss_A`, `ss_B`, and past traffic keys on a classical computer.
+- **Forward secrecy after both static keys are compromised.** Both private keys and a recorded handshake suffice to recover `ss_A`, `ss_B`, and past traffic keys on a classical computer. Privacy isn't required in Solana, so this isn't an issue.
 - **Cookie-key compromise.** A compromised `K_curr` or `K_prev` permits initiator impersonation and bypasses return-routability checks at any responder accepting that key. Sessions admitted this way remain valid until retired. The key exposes `id_A` and `k` in recorded cookies sealed under it. Recovering an honest session’s traffic keys still requires `ss_B`.
-- **Identity and traffic privacy.** `INIT` exposes `pk_A`, the responder hint, and `App_ID`. Packet sizes, timing, and IP/UDP addresses remain visible.
-- **Intra-session replay protection.** A valid `DATA` packet can be accepted repeatedly while its `SID` is active.
-- **Non-repudiation.** Either peer can construct a symmetric authentication transcript. A receiver cannot prove authorship to a third party.
-- **Delivery guarantees.** UDP data may be lost, duplicated, or reordered. Keep-alives test peer reachability. ADP provides no per-datagram loss detection, application retransmission, flow control, or congestion control.
+- **Identity and traffic privacy.** `INIT` exposes `pk_A`, the responder hint, and `App_ID`. Packet sizes, timing, and IP/UDP addresses remain visible. This is not relevant in the Solana use case where cluster topology together with node identities is known.
+- **Intra-session replay protection.** A valid `DATA` packet can be accepted repeatedly while its `SID` is active. This is by design to simplify protocol state and implementation.
+- **Non-repudiation.** Either peer can construct a symmetric authentication transcript. A receiver cannot prove authorship to a third party. This isn't relevant for Solana.
+
+## 11. Design Questions
+
+### Should payload encryption be optional?
+
+The current proposal encrypts its payload. It would be possible to just authenticate instead with a MAC. There could be some configuration options in the INIT packet which could be used to specify whether we want authentication or authentication and privacy.
+
+### Can we hide A’s identity and provide forward secrecy?
+
+In most protocols, the initiator sends application data first. In this proposed five-flight handshake, A could still send its first request **after two round trips**, as in [ADP v1](#3-handshake-sequence). The request itself would confirm the session key to B.
+
+[![Five flights. A sends an ephemeral key. B returns a cookie and an encapsulation. A sends AUTH and its encrypted identity together. B returns an encrypted ACK. A confirms the key with DATA or PONG.](ephemeral-handshake.svg)](ephemeral-handshake.svg)
+
+The diagram shows selected fields. Braces denote authenticated encryption. The three encapsulations follow the order in [KEM-based EDHOC, Figure 1](https://datatracker.ietf.org/doc/html/draft-ietf-lake-authkem-edhoc-01#figure-1).
+
+1. **`INIT`.** A sends a fresh ephemeral ML-KEM-768 public key `epk_A` in place of `pk_A`.
+2. **`CHALLENGE`.** B encapsulates to `epk_A`, obtaining `ss_E` and `ct_E`. B seals a key derived from `ss_E` and a transcript hash in the [cookie](#cookie), retaining no per-peer state.
+3. **`AUTH` and `IDENTITY`.** A decapsulates `ct_E` and encapsulates to the trusted `pk_B`, obtaining `ss_B` and `ct_B`. B validates the returned cookie before retaining state and decapsulating `ct_B`. Both peers derive separate keys from the ephemeral and responder contributions for the `AUTH` MAC and for encrypting `IDENTITY` and `ACK`.
+4. **`ACK`.** B decrypts `pk_A` and encapsulates to it, obtaining `ss_A` and `ct_A`. A decrypts `ACK` and decapsulates `ct_A`. Both peers derive the session keys from all three secrets and the transcript. A verifies `Server_MAC`.
+5. **`DATA` or `PONG`.** A sends its first request or, if idle, echoes the `Token` from `ACK` in a `PONG`. B authenticates A by verifying the packet’s tag under the final traffic key and can reply immediately.
+
+**Why five flights?** Splitting flight 3 into two datagrams keeps each within 1,232 bytes. Even with a larger MTU, B learns `pk_A` only in flight 3, challenges A in flight 4 and verifies A’s response in flight 5. Applications in which B sends first would wait one extra round trip.
+
+**Initiator identity privacy.** Encrypting `pk_A` under a key derived from both `ss_E` and `ss_B` would hide it from passive observers and from an active impostor lacking `sk_B`. IP addresses, `App_ID`, and `Target_Hint` remain visible.
+
+**Post-quantum forward secrecy.** Once both peers erase the ephemeral secrets and B erases the [cookie sealing key](#2-cryptographic-suite-and-global-state), even an observer who later obtains both static private keys would lack `ss_E`. The observer could neither decrypt recorded traffic nor link the recorded handshake to `pk_A` through its cryptographic fields.
+
+**Usefulness for Solana**: In the case of Solana privacy nor forward secrecy is a major issue. However, if we can create a protocol that has additional security guarantees for free, then the features are worth taking. In this case it does cost an extra packet and some additional cryptographic work.
