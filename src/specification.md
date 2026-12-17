@@ -12,20 +12,6 @@ ADP aims to give Solana validators a simple, low-latency way to exchange UDP dat
 
 <a id="setup"></a>**Trust assumption.** Before setup, both peers know and trust the bindings between validator identities and static ADP public keys recorded in on-chain vote accounts.
 
-**Validator keys.** Each validator `X` generates a static [ML-KEM-768](#2-cryptographic-suite-and-global-state) key pair `(pk_X, sk_X) ← KeyGen₇₆₈()` for authentication. Neither peer transmits its static key.
-
-<a id="app-id"></a>**Application identity.** Both peers use the same public, opaque 16-byte `App_ID`. Incompatible applications or versions MUST use distinct identifiers.
-
-<a id="identity-ref"></a>**Target hint and identity reference.** Let `H := SHA3-256` and `pk_X` denote the 1,184-byte public key encoding. `||` denotes byte concatenation. Quoted labels are ASCII, hexadecimal constants occupy one byte and slices exclude the upper bound.
-
-```text
-id_X         := H(pk_X)
-Target_Hint  := H("ADP-target" || 0x01 || App_ID || id_B)[0..16]
-Identity_Ref := id_A[0..16]
-```
-
-A sends `Target_Hint` and an encrypted `Identity_Ref` in [`INIT`](#init). The reference selects a candidate key. [`AUTH`](#auth) proves possession of `sk_A`. The [key schedule](#4-key-derivation) binds the full `App_ID` and both 32-byte identity hashes.
-
 ## 2. Cryptographic Suite and Global State
 
 ADP version 1 (`0x01`) uses a fixed suite and carries no certificates. Peers MUST reject other versions.
@@ -38,19 +24,31 @@ ADP version 1 (`0x01`) uses a fixed suite and carries no certificates. Peers MUS
 | Key derivation and MAC | KMAC256 ([SP 800-185](https://csrc.nist.gov/pubs/sp/800/185/final), [SP 800-108 Rev. 1, §4.4](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-108r1-upd1.pdf#page=19)) | 32, 88 or 96 output bytes per [derivation](#4-key-derivation) |
 | Authenticated encryption (AEAD) | `AEAD_XChaCha20_Poly1305` ([draft-irtf-cfrg-xchacha-03, §2](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-xchacha-03#section-2)) | 32-byte key, 24-byte nonce, 16-byte tag |
 
-At startup B samples a cookie key `K_curr ← {0,1}²⁵⁶`. Every five seconds B erases any `K_prev`, sets `K_prev := K_curr` and samples a fresh `K_curr ← {0,1}²⁵⁶`. A [cookie](#cookie) expires at the second epoch boundary after issuance. These keys and the authenticated directory are independent of incoming attempts.
+**Validator keys.** Each validator `X` generates a static ML-KEM-768 key pair `(pk_X, sk_X) ← KeyGen₇₆₈()` for authentication.
+
+<a id="app-id"></a>**Application identity.** Both peers use the same public, opaque 16-byte `App_ID`. Incompatible applications or versions MUST use distinct identifiers.
+
+**Cookie keys.** At startup B samples a cookie key `K_curr ← {0,1}²⁵⁶`. Every five seconds B erases any `K_prev`, sets `K_prev := K_curr` and samples a fresh `K_curr ← {0,1}²⁵⁶`. A [cookie](#cookie) expires at the second epoch boundary after issuance. These keys and the authenticated directory are independent of incoming attempts.
 
 ## 3. Handshake Sequence
 
 [![B retains no state after CHALLENGE. On AUTH, B verifies A and the source address before allocating state. ACK carries the ephemeral ciphertext. A sends 1,174 application bytes in the fifth datagram or a PONG if idle.](handshake-sequence.svg)](handshake-sequence.svg)
 
-Braces denote authenticated encryption. The diagram omits the two-byte [packet header](#6-packet-wire-formats-and-byte-layouts) from the field lists but counts it in each size.
+Braces denote authenticated encryption. Sizes include the two-byte [packet header](#6-packet-wire-formats-and-byte-layouts) omitted from the field lists. [Section 4](#identity-ref) defines `Target_Hint` and `Identity_Ref`.
 
 ## 4. Key Derivation
 
-`ε` denotes the empty string. Packet names in equations denote complete UDP payloads. `Seal` returns the ciphertext followed by its tag. All random samples are independent. KEM subscripts identify the ML-KEM parameter set.
+`||` denotes byte concatenation and `ε` the empty string. Quoted labels are ASCII, hexadecimal constants occupy one byte and slices exclude the upper bound. Packet names denote complete UDP payloads. `Seal` returns the ciphertext followed by its tag. All random samples are independent. KEM subscripts identify the ML-KEM parameter set.
 
-Request exactly `ℓ` bits from KMAC256. Split each multi-field output into [disjoint byte ranges](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-108r1-upd1.pdf#page=23) in the order shown.
+<a id="identity-ref"></a>**Target hint and identity reference.** Let `H := SHA3-256` and `pk_X` denote the 1,184-byte public key encoding.
+
+```text
+id_X         := H(pk_X)
+Target_Hint  := H("ADP-target" || 0x01 || App_ID || id_B)[0..16]
+Identity_Ref := id_A[0..16]
+```
+
+**Key derivation function.** Request exactly `ℓ` bits from KMAC256. Split each multi-field output into [disjoint byte ranges](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-108r1-upd1.pdf#page=23) in the order shown.
 
 ```text
 D(label, key, msg, ℓ = 256) := KMAC256(key, msg, ℓ, "ADP-" || label || 0x01)
