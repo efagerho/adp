@@ -6,9 +6,9 @@ ADP aims to give Solana validators a simple, low-latency way to exchange UDP dat
 
 1. **Handshake.** Initiator A and responder B must use post-quantum cryptography to authenticate each other and establish traffic keys.
 2. **Datagram authentication.** Each accepted UDP application datagram must authenticate its sender and bind its payload to the intended receiver.
-3. **Admission.** B MUST retain no per-attempt or per-peer handshake state until it verifies A’s source IP and UDP port and authenticates A. Both checks complete on [`AUTH`](#auth) in flight three, so changing IPv6 addresses cannot bypass per-validator limits.
+3. **Admission.** B MUST retain no per-attempt or per-peer handshake state until it verifies A’s source IP and UDP port and authenticates A. Changing IP addresses cannot bypass per-validator limits.
 4. **Packet size.** Each [handshake](#3-handshake-sequence) datagram must fit within 1,232 UDP payload bytes at the IPv6 minimum MTU.
-5. **Latency.** After two round trips, A must be able to send 1,174 application bytes in one [`DATA`](#data) packet in flight five.
+5. **Latency.** After two round trips, A must be able to send a [`DATA`](#data) packet in flight five.
 
 <a id="setup"></a>**Trust assumption.** Before setup, both peers know and trust the bindings between validator identities and static ADP public keys recorded in on-chain vote accounts.
 
