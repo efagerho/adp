@@ -1,153 +1,133 @@
 theory ADP_v1
 begin
-
 #include "handshake.inc"
-
-// A disclosure in an unrelated cookie epoch leaves this guarantee intact.
-lemma responder_agreement [reuse]:
-  "All a b app m addr cookie ck #h #i.
-     Honest(a)@h & CheckedAuth(a,b,app,m,addr)@i
-     & UsedCookie(b,app,addr,cookie,ck)@i ==>
-     (Ex #j. SentAuth(a,b,app,m)@j & j < i)
-     | (Ex #j. StaticLeak(a)@j & j < i)
-     | (Ex #j. CookieLeak(b,ck)@j & j < i)"
-
-// B binds its own App_ID even if a cookie key has been disclosed.
-lemma initiator_agreement [reuse]:
-  "All a b app m addr #h #i. Honest(b)@h & Accepted(a,b,app,m,addr)@i ==>
-     (Ex #j. CheckedAuth(a,b,app,m,addr)@j & j < i)
-     | (Ex #j. StaticLeak(b)@j & j < i)"
+#include "data.inc"
+#include "confirmation.inc"
 
 lemma honest_exchange:
   exists-trace
-  "Ex a b app m addr #i #j #l.
-     SentAuth(a,b,app,m)@i & CheckedAuth(a,b,app,m,addr)@j & Accepted(a,b,app,m,addr)@l
-     & i < j & j < l & not (a = b)
-     & not (Ex p #t. StaticLeak(p)@t)
-     & not (Ex p ck #t. CookieLeak(p,ck)@t)"
+  "Ex a b app auth m addr ack cookie ck msg cte token p n key #d #f #s #j #i #l #r.
+     Issued(b,app,addr,cookie,ck,msg,cte)@f
+     & SentFields(auth,msg,cte,cookie)@s & SentAuth(a,b,app,auth)@s
+     & Answered(a,b,app,auth,m,addr,ack)@j & UsedCookie(b,app,addr,cookie,ck)@j
+     & Accepted(a,b,app,auth,m,addr,ack)@i
+     & Sent('A','B',m,'pong',n,token,p)@l
+     & Received('A','B',m,'pong',n,token,p,key)@r & Confirmed(m,'pong')@r
+     & Retried(b,addr,auth,m,ack)@d & j < d & d < i
+     & f < s & s < j & j < i & i < l & l < r & not (a = b)
+     & not (Ex u #t. StaticLeak(u)@t)
+     & not (Ex u k #t. CookieLeak(u,k)@t)"
 
-// B checked the exact AUTH sent by A, including the cookie and ct_B.
-lemma initiator_key_confirmation:
-  "All a b app m addr #h #i. Honest(b)@h & Accepted(a,b,app,m,addr)@i ==>
-     (Ex n cookie cta ctb #s #j.
-        SentFields(a,b,app,m,n,cookie,cta,ctb)@s
-        & CheckedAuth(a,b,app,m,addr)@j & Answered(b,cookie,ctb,m)@j
-        & s < j & j < i)
-     | (Ex #x. StaticLeak(b)@x & x < i)"
+lemma reference_disclosure:
+  exists-trace
+  "Ex a b app auth m addr ack cookie ck msg cte token p n key kr nr ka #x #y #u #f #s #j #i #l #r.
+     Issued(b,app,addr,cookie,ck,msg,cte)@f
+     & SentFields(auth,msg,cte,cookie)@s & SentAuth(a,b,app,auth)@s
+     & Answered(a,b,app,auth,m,addr,ack)@j & UsedCookie(b,app,addr,cookie,ck)@j
+     & ReferenceKeys(auth,kr,nr,ka)@s
+     & Accepted(a,b,app,auth,m,addr,ack)@i
+     & Sent('A','B',m,'pong',n,token,p)@l
+     & Received('A','B',m,'pong',n,token,p,key)@r & Confirmed(m,'pong')@r
+     & f < s & s < j & j < i & i < l & l < r & not (a = b)
+     & StaticLeak(b)@x & CookieLeak(b,ck)@y & r < x & r < y
+     & K(<kr,nr,ka>)@u & x < u & y < u
+     & not (Ex p #t. StaticLeak(p)@t & not (#t = #x))
+     & not (Ex p k #t. CookieLeak(p,k)@t & not (#t = #y))"
 
-// Matching AUTH transcripts must agree with the original challenge,
-// even after a static-key disclosure.
-lemma challenge_transcript [reuse]:
-  "All a b app m src n cookie cta ctb ck #i #j.
-     SentFields(a,b,app,m,n,cookie,cta,ctb)@i
-     & CheckedAuth(a,b,app,m,src)@j
-     & UsedCookie(b,app,src,cookie,ck)@j
-     & Answered(b,cookie,ctb,m)@j ==>
-     (Ex #h. IssuedFields(a,b,app,src,n,cookie,cta)@h & h < i & h < j)
-     | (Ex #x. CookieLeak(b,ck)@x & x < j)"
+lemma traffic_disclosure:
+  exists-trace
+  "Ex a b app auth m addr ack cookie ck msg cte token p n key kr nr ka #x #y #z #u #f #s #j #i #l #r.
+     Issued(b,app,addr,cookie,ck,msg,cte)@f
+     & SentFields(auth,msg,cte,cookie)@s & SentAuth(a,b,app,auth)@s
+     & Answered(a,b,app,auth,m,addr,ack)@j & UsedCookie(b,app,addr,cookie,ck)@j
+     & ReferenceKeys(auth,kr,nr,ka)@s
+     & Accepted(a,b,app,auth,m,addr,ack)@i
+     & Sent('A','B',m,'pong',n,token,p)@l
+     & Received('A','B',m,'pong',n,token,p,key)@r & Confirmed(m,'pong')@r
+     & f < s & s < j & j < i & i < l & l < r & not (a = b)
+     & StaticLeak(b)@x & CookieLeak(b,ck)@y & StaticLeak(a)@z
+     & r < x & r < y & r < z & x < u & y < u & z < u
+     & K(<a2b(m),b2a(m)>)@u
+     & not (Ex p #t. StaticLeak(p)@t & not (#t = #x) & not (#t = #z))
+     & not (Ex p k #t. CookieLeak(p,k)@t & not (#t = #y))"
 
-// Starting only from B's validation, recover A's AUTH and B's earlier challenge.
-lemma responder_transcript:
-  "All a b app m src cookie ctb ck #r #j.
-     Honest(a)@r & CheckedAuth(a,b,app,m,src)@j
-     & UsedCookie(b,app,src,cookie,ck)@j
-     & Answered(b,cookie,ctb,m)@j ==>
-     (Ex n cta #h #i.
-        IssuedFields(a,b,app,src,n,cookie,cta)@h
-        & SentFields(a,b,app,m,n,cookie,cta,ctb)@i & h < i & i < j)
-     | (Ex #x. StaticLeak(a)@x & x < j)
-     | (Ex #x. CookieLeak(b,ck)@x & x < j)"
+lemma auth_is_not_confirmation:
+  exists-trace
+  "Ex a b app auth m addr ack cookie ck msg cte pub ref #f #j.
+     Issued(b,app,addr,cookie,ck,msg,cte)@f
+     & Answered(a,b,app,auth,m,addr,ack)@j & UsedCookie(b,app,addr,cookie,ck)@j
+     & msg = <'init',target16(app,b),'nonce',pk('attacker')>
+     & auth = <<'auth',cookie,aenc('attacker-coins',pub)>,ref> & b = h(pub)
+     & f < j & not (a = b)
+     & not (Ex u v ap packet #s. SentAuth(u,v,ap,packet)@s)
+     & not (Ex k #r. Confirmed(m,k)@r)
+     & not (Ex u #t. StaticLeak(u)@t)
+     & not (Ex u k #t. CookieLeak(u,k)@t)"
 
-// Starting from A's acceptance, recover the matching AUTH and challenge. A
-// cookie-key leak can invalidate the challenge provenance even with a valid ACK.
-lemma initiator_transcript:
-  "All a b app m src #r #l. Honest(b)@r & Accepted(a,b,app,m,src)@l ==>
-     (Ex n cookie cta ctb #h #i #j.
-        IssuedFields(a,b,app,src,n,cookie,cta)@h
-        & SentFields(a,b,app,m,n,cookie,cta,ctb)@i
-        & CheckedAuth(a,b,app,m,src)@j & Answered(b,cookie,ctb,m)@j
-        & h < i & i < j & j < l)
-     | (Ex #x. StaticLeak(b)@x & x < l)
-     | (Ex cookie ck #j #x. CheckedAuth(a,b,app,m,src)@j
-        & UsedCookie(b,app,src,cookie,ck)@j & j < l & CookieLeak(b,ck)@x & x < j)"
-
-// AUTH retries are network replays. Only the initiator commits once.
 lemma unique_initiation:
-  "All a b app m a2 b2 app2 #i #j.
-     SentAuth(a,b,app,m)@i & SentAuth(a2,b2,app2,m)@j ==> #i = #j"
+  "All a b app auth a2 b2 app2 #i #j.
+     SentAuth(a,b,app,auth)@i & SentAuth(a2,b2,app2,auth)@j ==> #i = #j"
 
 lemma accepted_once:
-  "All a b app m addr a2 b2 app2 addr2 #i #j.
-     Accepted(a,b,app,m,addr)@i & Accepted(a2,b2,app2,m,addr2)@j ==> #i = #j"
+  "All a b app auth m src ack m2 src2 ack2 #i #j.
+     Accepted(a,b,app,auth,m,src,ack)@i
+     & Accepted(a,b,app,auth,m2,src2,ack2)@j ==> #i = #j"
+
+lemma confirmed_once:
+  "All m k k2 #i #j. Confirmed(m,k)@i & Confirmed(m,k2)@j ==> #i = #j"
 
 lemma retry_same_master:
-  "All b cookie ctb m1 m2 #i #j.
-     Answered(b,cookie,ctb,m1)@i & Answered(b,cookie,ctb,m2)@j ==> m1 = m2"
+  "All b addr auth m ack #r. Retried(b,addr,auth,m,ack)@r ==>
+     (Ex a app #i. Answered(a,b,app,auth,m,addr,ack)@i & i < r)
+     & (All a app m2 ack2 #j. Answered(a,b,app,auth,m2,addr,ack2)@j
+         ==> m = m2 & ack = ack2)"
 
-lemma retry_possible:
-  exists-trace
-  "Ex a b app m addr cookie ctb #i #j #l.
-     Answered(b,cookie,ctb,m)@i & Answered(b,cookie,ctb,m)@j & i < j
-     & Accepted(a,b,app,m,addr)@l & j < l & not (a = b)
-     & not (Ex p #t. StaticLeak(p)@t)
-     & not (Ex p ck #t. CookieLeak(p,ck)@t)"
+#include "security.inc"
 
-lemma matching_master_auth_secrecy:
-  "All a b app m addr cookie ck t #i #j #u.
-     SentAuth(a,b,app,m)@i & CheckedAuth(a,b,app,m,addr)@j
-     & UsedCookie(b,app,addr,cookie,ck)@j
-     & K(t)@u & (t = m | t = authkey(m)) ==>
-     (Ex #y. StaticLeak(b)@y & y < u)
-     & ((Ex #x. StaticLeak(a)@x & x < u) | (Ex #x. CookieLeak(b,ck)@x & x < u))"
+lemma initiator_key_confirmation:
+  "All a b app auth m src ack #i. Accepted(a,b,app,auth,m,src,ack)@i ==>
+     (Ex #s #j. SentAuth(a,b,app,auth)@s & Answered(a,b,app,auth,m,src,ack)@j
+         & s < j & j < i)
+     | (Ex #x. StaticLeak(b)@x & x < i)"
 
-// No matching peer event is assumed. Separate compromise before local
-// acceptance from subsequent recovery of the traffic keys.
+lemma initiator_transcript:
+  "All a b app auth m src ack #i. Accepted(a,b,app,auth,m,src,ack)@i ==>
+     (Ex msg cte cookie ck #h #s #j.
+         Issued(b,app,src,cookie,ck,msg,cte)@h & SentFields(auth,msg,cte,cookie)@s
+         & UsedCookie(b,app,src,cookie,ck)@j & Answered(a,b,app,auth,m,src,ack)@j
+         & h < s & s < j & j < i)
+     | (Ex #x. StaticLeak(b)@x & x < i)
+     | (Ex cookie ck #j #x. UsedCookie(b,app,src,cookie,ck)@j
+          & Answered(a,b,app,auth,m,src,ack)@j & CookieLeak(b,ck)@x & x < j & j < i)"
+
+lemma responder_transcript:
+  "All a b app auth m src ack cookie ck kind #j #i.
+     Answered(a,b,app,auth,m,src,ack)@j & UsedCookie(b,app,src,cookie,ck)@j
+     & Confirmed(m,kind)@i ==>
+     (Ex msg cte #h #s #l.
+         Issued(b,app,src,cookie,ck,msg,cte)@h & SentFields(auth,msg,cte,cookie)@s
+         & Accepted(a,b,app,auth,m,src,ack)@l & h < s & s < j & j < l & l < i)
+     | (Ex #x. StaticLeak(a)@x & x < i)
+     | (Ex #x. CookieLeak(b,ck)@x & x < j)"
+
+// Local acceptance alone suffices. Distinguish impersonation before
+// acceptance from subsequent disclosure of a matching session's keys.
 lemma initiator_accepted_secrecy:
-  "All a b app m addr t #h #i #u.
-     Honest(b)@h & Accepted(a,b,app,m,addr)@i
+  "All a b app auth m src ack t #i #u.
+     Accepted(a,b,app,auth,m,src,ack)@i
      & K(t)@u & (t = a2b(m) | t = b2a(m)) ==>
      (Ex #x. StaticLeak(b)@x & x < i)
-     | ((Ex #y. StaticLeak(b)@y & y < u)
-        & ((Ex #x. StaticLeak(a)@x & x < u)
-           | (Ex cookie ck #j #x.
-              CheckedAuth(a,b,app,m,addr)@j & UsedCookie(b,app,addr,cookie,ck)@j
-              & j < i & CookieLeak(b,ck)@x & x < u)))"
+     | (Ex cookie ck #j #x #y #z.
+          Answered(a,b,app,auth,m,src,ack)@j & UsedCookie(b,app,src,cookie,ck)@j
+          & StaticLeak(a)@x & StaticLeak(b)@y & CookieLeak(b,ck)@z
+          & j < i & x < u & y < u & z < u)"
 
-lemma responder_checked_secrecy:
-  "All a b app m addr cookie ck t #h #i #u.
-     Honest(a)@h & CheckedAuth(a,b,app,m,addr)@i
-     & UsedCookie(b,app,addr,cookie,ck)@i
-     & K(t)@u & (t = a2b(m) | t = b2a(m)) ==>
+lemma responder_confirmed_secrecy:
+  "All a b app auth m src ack cookie ck kind t #j #i #u.
+     Answered(a,b,app,auth,m,src,ack)@j & UsedCookie(b,app,src,cookie,ck)@j
+     & Confirmed(m,kind)@i & K(t)@u & (t = a2b(m) | t = b2a(m)) ==>
      (Ex #x. StaticLeak(a)@x & x < i)
-     | (Ex #x. CookieLeak(b,ck)@x & x < i)
-     | ((Ex #y. StaticLeak(b)@y & y < u)
-        & ((Ex #x. StaticLeak(a)@x & x < u)
-           | (Ex #x. CookieLeak(b,ck)@x & x < u)))"
-
-// Both keys first leak after an honest exchange, with no cookie disclosures.
-lemma dual_static_limit:
-  exists-trace
-  "Ex a b app m src n cookie cta ctb ck #h #i #j #l #x #y #u.
-     IssuedFields(a,b,app,src,n,cookie,cta)@h
-     & SentFields(a,b,app,m,n,cookie,cta,ctb)@i
-     & CheckedAuth(a,b,app,m,src)@j & UsedCookie(b,app,src,cookie,ck)@j
-     & Answered(b,cookie,ctb,m)@j & Accepted(a,b,app,m,src)@l
-     & h < i & i < j & j < l & not (a = b)
-     & StaticLeak(a)@x & StaticLeak(b)@y & l < x & l < y
-     & K(<a2b(m),b2a(m)>)@u & x < u & y < u
-     & not (Ex p #t. StaticLeak(p)@t & t < l)
-     & not (Ex p k #t. CookieLeak(p,k)@t)"
-
-// The exact cookie key and B's static key also suffice after completion.
-lemma cookie_static_limit:
-  exists-trace
-  "Ex a b app m addr cookie ck #s #j #i #x #y #u.
-     SentAuth(a,b,app,m)@s & CheckedAuth(a,b,app,m,addr)@j
-     & UsedCookie(b,app,addr,cookie,ck)@j & Accepted(a,b,app,m,addr)@i
-     & s < j & j < i & not (a = b)
-     & CookieLeak(b,ck)@x & StaticLeak(b)@y & i < x & i < y
-     & K(<a2b(m),b2a(m)>)@u & x < u & y < u
-     & not (Ex p #t. StaticLeak(p)@t & not (#t = #y))
-     & not (Ex p k #t. CookieLeak(p,k)@t & not (#t = #x))"
+     | (Ex #x #y #z. StaticLeak(a)@x & StaticLeak(b)@y & CookieLeak(b,ck)@z
+          & x < u & y < u & z < u)"
 
 end

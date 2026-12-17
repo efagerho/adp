@@ -1,69 +1,53 @@
-# Symbolic verification of ADP v1
+# Symbolic verification of ADP
 
-The [handshake theory](adp.spthy) checks the [four flights](../src/specification.md#3-handshake-sequence). The [transport theory](transport.spthy) adds [DATA](data.inc) to the [same handshake rules](handshake.inc). B enables traffic when it validates `AUTH`. A enables traffic when it verifies `ACK`.
-
-The [probe theory](probes.spthy) checks [keep-alives](../src/specification.md#8-keep-alive) alongside the same `DATA` rules. It starts with a matching session and a fresh secret master. The network can delay or suppress A’s acceptance, and the adversary can learn any session’s master through an explicit disclosure event. Probe results are conditional on this session model.
+The [handshake theory](adp.spthy) models the [five-flight exchange](../src/specification.md#3-handshake-sequence). A sends an ephemeral key in `INIT` and an encrypted 16-byte reference in `AUTH`. B resolves the reference against authenticated public keys and sends an encrypted `ACK`. A accepts B on verifying that reply. B authenticates A only on receipt of the first valid `DATA` or a `PONG` carrying the token from `ACK`.
 
 ## Reproduce the proofs
 
-Run these commands from the repository root with [Tamarin](https://tamarin-prover.com/manual/master/book/002_installation.html) 1.12.0 and Maude 3.5.1.
+Run from the repository root with [Tamarin](https://tamarin-prover.com/manual/master/book/002_installation.html) 1.12.0 and Maude 3.5.1.
 
 ```sh
-tamarin-prover --prove --quit-on-warning --stop-on-trace=SEQDFS verification/adp.spthy +RTS -N2 -RTS
-tamarin-prover --prove --quit-on-warning --stop-on-trace=SEQDFS verification/transport.spthy +RTS -N2 -RTS
-tamarin-prover --prove --quit-on-warning --stop-on-trace=SEQDFS verification/probes.spthy +RTS -N2 -RTS
+for theory in adp transport probes; do
+    tamarin-prover --prove --quiet --quit-on-warning --stop-on-trace=SEQDFS \
+        "verification/$theory.spthy" +RTS -N1 -A16m -RTS
+done
 ```
 
-Check that every result says `verified`. Expect 19 results for the handshake, eight for transport and eight for probes. Five lemmas run in two theories each. The 30 distinct lemmas comprise 24 universal properties and six [execution witnesses](https://tamarin-prover.com/manual/master/book/007_property-specification.html). Tamarin proves all helper lemmas. The theories impose no trace restrictions.
+Check each summary for `verified` on every lemma. An `all-traces` lemma is an invariant. An `exists-trace` lemma demonstrates a possible execution. The tactics in [handshake.inc](handshake.inc) prioritize proof goals without restricting the traces.
 
 ## Handshake
 
-An active adversary controls the network across concurrent sessions and can disclose individual static and cookie keys at any time. An honest identity is the hash of a model-generated public key. Its static key can still leak. A pins B’s public key for each attempt.
+The [shared rules](handshake.inc) allow concurrent exchanges under an active network adversary. Each validator can play either role. Static keys and individual cookie keys can be disclosed independently at any time.
 
-A **matching exchange** means A sent `AUTH` and B validated it with the same identities, `App_ID` and master. A may still be waiting for `ACK`. For such exchanges, the **disclosure condition** requires B’s static key and either A’s static key or the exact cookie key B used. Disclosing a different epoch’s key does not qualify.
+The public constructor `target16(app,b)` models the [16-byte target hint](../src/specification.md#identity-ref). B matches it before issuing a challenge. The application identifier remains a separate input to cookie authentication and key derivation.
 
-| Lemma | Guarantee |
-|---|---|
-| `cookie_binding` | B issued the cookie for the same application and observed source address unless the sealing key leaked before validation. |
-| `kem_secret_source` | Learning a fresh honest encapsulation secret for an honest identity requires prior disclosure of its static key. |
-| `responder_agreement` | B’s validation for an honest A implies a matching earlier `AUTH` unless A’s static key or the exact cookie key leaked before validation. |
-| `initiator_agreement`, `initiator_key_confirmation` | If B’s static key stayed secret until A accepted, B checked A’s exact cookie and `ct_B` and agreed on both identities, application, master and observed client address. This holds even after cookie-key disclosure. |
-| `challenge_transcript` | Given matching `AUTH` fields, B issued the challenge with A’s `Nonce_A`, cookie and `ct_A` unless its sealing key had leaked by validation. |
-| `responder_transcript`, `initiator_transcript` | Starting from either peer’s acceptance, trace the same fields through challenge issuance, `AUTH` and validation in order. The peer’s static key must remain secret until acceptance and the sealing key until validation. |
-| `unique_initiation`, `accepted_once` | Distinct initiator exchanges have distinct masters. A accepts each master at most once. |
-| `retry_same_master` | Revalidating the same cookie and `ct_B` gives B the same master, traffic keys and `SID`. B may validate a retransmitted `AUTH` more than once. |
-| `traffic_secrecy`, `matching_master_auth_secrecy` | Learning either traffic key, `master` or `K_auth` in a matching exchange requires the disclosure condition before the adversary learns the secret. |
-| `initiator_accepted_secrecy`, `responder_checked_secrecy` | Starting from either peer’s acceptance alone, the traffic-key bound holds for an honest peer unless the corresponding agreement exception applied before acceptance. |
+- `cookie_binding` binds a returned cookie to B, the application and the observed source endpoint unless the sealing key leaked before use. `challenge_transcript` also checks the original `INIT` and ephemeral encapsulation.
+- `initiator_agreement` requires a matching reply from B before A accepts, unless B’s static key already leaked. `responder_agreement` requires a matching acceptance by A before B confirms, unless A’s static key already leaked. Agreement covers the identities, application, `AUTH`, `ACK`, observed address and master.
+- `auth_is_not_confirmation` demonstrates that a sender can cause B to create pending state for a public identity without either static key. `honest_exchange` exercises a duplicate `AUTH` and confirmation by `PONG` without any disclosures.
+- `unique_initiation`, `accepted_once`, `confirmed_once` and `retry_same_master` check uniqueness and cached replies. The model assumes atomic first use of each cookie. A retry records the original reply, already available to the network.
 
-## Transport
+## Key disclosure
 
-The adversary can choose known application messages. Fresh secret payloads test confidentiality. Receivers match the verified source address and check the version, type, `SID`, nonce and sealed body under the receive key.
+A matching exchange has the same identities, application and `AUTH` at both peers. The [secrecy lemmas](security.inc) require all listed disclosures before the adversary learns each secret. The witnesses show that the listed disclosures suffice after confirmation.
 
-| Lemma | Guarantee |
-|---|---|
-| `matching_session_confidentiality` | Learning a fresh `DATA` payload in a matching exchange requires the disclosure condition. |
-| `matching_session_authenticity` | Each accepted `DATA` record in a matching exchange has an earlier identical send in the correct direction unless the disclosure condition already held. Multiple receipts may correspond to one send. |
-| `cross_session_isolation`, `no_reflection` | A sealed body can be accepted only with its original session, direction, type, nonce and plaintext. The probe theory repeats both checks with all three record types. |
+| Secret | Required disclosures | Invariant | Witness |
+|---|---|---|---|
+| Reference key, derived nonce or ACK key for a matching challenge | B’s static key and that cookie’s sealing key | `reference_forward_secrecy` | `reference_disclosure` |
+| Master or either traffic key for a matching exchange | Both static keys and that cookie’s sealing key | `traffic_secrecy` | `traffic_disclosure` |
 
-## Probes
+`reference_protection` also covers challenges chosen by an impostor. Learning the reference key still requires B’s static key. The references themselves are public. These are key-secrecy results. Anonymity and indistinguishability between initiators remain outside the proof.
 
-| Lemma | Guarantee |
-|---|---|
-| `payload_secrecy_with_probes`, `authenticated_records` | Until the session master leaks, fresh application payloads remain secret and every accepted `DATA`, `PING` or `PONG` has an earlier identical send in the correct direction. |
-| `ping_token_source` | The token echoed in a `PONG` came from a matching `PING` sent by the peer or was already known to the adversary. |
-| `probe_once` | Each outstanding probe can be confirmed at most once. |
-| `pong_confirms_ack` | B accepting a `PONG` implies A already accepted `ACK` unless the session master had leaked. |
+`initiator_accepted_secrecy` and `responder_confirmed_secrecy` start from local acceptance. They distinguish impersonation after early compromise of the peer from later recovery of traffic keys.
 
-## Execution witnesses
+## Records and keep-alives
 
-- `honest_exchange` and `retry_possible` exercise normal completion and duplicate `AUTH` without disclosures.
-- `dual_static_limit` and `cookie_static_limit` recover both traffic keys after an honest exchange. The first discloses both static keys. The second discloses only B’s static key and the session’s cookie key. All disclosures occur after A accepts.
-- `bidirectional_data_and_replay` exercises both directions and repeated delivery of the same `DATA` record within one session.
-- `probe_possible` shows B sending a probe before A verifies `ACK` and receiving the reply afterwards.
+The [transport theory](transport.spthy) uses the same handshake, [confirmation](confirmation.inc) and [DATA](data.inc) rules. It checks payload confidentiality and record origin under the traffic-key disclosure bound. B can send application data only after confirmation. The replay witness delivers the first `DATA` twice, then sends a reply. Direction, session, type, nonce and payload remain bound to the sealed body.
+
+The [probe theory](probes.spthy) starts at ACK creation with a fresh master and an explicit disclosure rule. It checks authenticated records, token matching, one confirmation per probe and recovery when the fifth flight is lost. The network can delay or suppress ACK acceptance. Results for regular probes are conditional on this session model.
 
 ## Scope
 
-- A fresh secret encrypted to a public key models encapsulation. The matching private key recovers it. Separate symbolic functions model KMAC labels, hashes and truncation without collisions. Ideal authenticated encryption binds the public nonce and associated data to the plaintext.
-- All cookie epochs remain usable and sessions persist. Probes use fresh tokens and consume one outstanding token on confirmation. The model omits clocks, retry scheduling, expiry and retirement. It makes no delivery or timeout guarantee.
-- Source addresses are adversary-controlled public values. Physical return routability requires the off-path assumption in the [specification](../src/specification.md#9-security-properties-satisfied). B retains no challenge state. The model exposes `SID` upon validation of `AUTH`.
-- These symbolic proofs exclude endpoint memory disclosure, packet parsing, concrete collision probabilities, computational post-quantum security and correctness of the Rust implementation.
+- Encrypting a fresh secret to a public key models honest encapsulation. The matching private key recovers the secret. A treats decapsulated secrets and incoming ACK tokens as atomic values. The model assumes ideal authenticated encryption, collision-free hashes and truncation, domain separation and unique directory bindings. It omits invalid encodings and implicit rejection.
+- The master term factors out repeated inputs. Its `base` commits to the early transcript and `AAD_R`. These and the full initiator identity determine `AUTH`. The final hash adds the ACK fields and initiator identity. The server MAC takes the master as its symbolic argument since the final hash and SID are fixed by it.
+- Cookie epochs and sessions remain available indefinitely. Erasure means the corresponding key is never disclosed. The model allows both confirmation records to be in flight, and the probe model allows a late retry of the initial token. It omits clocks, expiry, retry deadlines and endpoint memory compromise. Source addresses are public network inputs. Physical return routability requires the [off-path assumption](../src/specification.md#return-routability).
+- These proofs concern the symbolic protocol. They do not establish computational post-quantum security or verify packet parsing or the Rust demo.

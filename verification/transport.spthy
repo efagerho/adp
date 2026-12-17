@@ -3,37 +3,58 @@ begin
 
 #include "handshake.inc"
 #include "data.inc"
+#include "confirmation.inc"
+
+lemma responder_waits:
+  "All m n p c #i. Sent('B','A',m,'data',n,p,c)@i ==>
+     (Ex kind #j. Confirmed(m,kind)@j & j < i)"
+
+// The first DATA confirms the pending session. The same record can then
+// be delivered again. B only sends its first DATA after confirmation.
+lemma bidirectional_data_and_replay:
+  exists-trace
+  "Ex a b app auth m addr ack cookie ck msg cte n p c n2 q d #f #g #j #i #s #r #u #t #v.
+     Issued(b,app,addr,cookie,ck,msg,cte)@f
+     & SentFields(auth,msg,cte,cookie)@g & SentAuth(a,b,app,auth)@g
+     & Answered(a,b,app,auth,m,addr,ack)@j & UsedCookie(b,app,addr,cookie,ck)@j
+     & Accepted(a,b,app,auth,m,addr,ack)@i & not (a = b)
+     & Sent('A','B',m,'data',n,p,c)@s & PrivateData(m,a2b(m),p)@s
+     & Received('A','B',m,'data',n,p,c,a2b(m))@r & Confirmed(m,'data')@r
+     & Received('A','B',m,'data',n,p,c,a2b(m))@u
+     & Sent('B','A',m,'data',n2,q,d)@t & PrivateData(m,b2a(m),q)@t
+     & Received('B','A',m,'data',n2,q,d,b2a(m))@v
+     & f < g & g < j & j < i & i < s & s < r & r < u & u < t & t < v
+     & not (Ex x #h. StaticLeak(x)@h)
+     & not (Ex x key #h. CookieLeak(x,key)@h)"
+
+#include "security.inc"
+
+lemma private_payload_source [reuse,heuristic={keys},hide_lemma=responder_agreement]:
+  "All m k p #s #u. PrivateData(m,k,p)@s & K(p)@u ==>
+     (Ex #x. KU(m)@x & x < u)"
+
+lemma record_source [reuse,heuristic={keys},hide_lemma=responder_agreement]:
+  "All s r m kind n p c k #i. Received(s,r,m,kind,n,p,c,k)@i ==>
+     (Ex #h. Sent(s,r,m,kind,n,p,c)@h & h < i)
+     | (Ex #x. KU(m)@x & x < i)"
 
 lemma matching_session_confidentiality:
-  "All a b app m addr cookie ck k p #s #j #i #u.
-     SentAuth(a,b,app,m)@s & CheckedAuth(a,b,app,m,addr)@j
+  "All a b app auth m addr ack cookie ck k p #s #j #i #u.
+     SentAuth(a,b,app,auth)@s & Answered(a,b,app,auth,m,addr,ack)@j
      & UsedCookie(b,app,addr,cookie,ck)@j
      & PrivateData(m,k,p)@i & K(p)@u ==>
-     (Ex #y. StaticLeak(b)@y & y < u)
-     & ((Ex #x. StaticLeak(a)@x & x < u) | (Ex #x. CookieLeak(b,ck)@x & x < u))"
+       (Ex #x. StaticLeak(a)@x & x < u)
+       & (Ex #y. StaticLeak(b)@y & y < u)
+       & (Ex #z. CookieLeak(b,ck)@z & z < u)"
 
 lemma matching_session_authenticity:
-  "All a b app m addr cookie ck s r kind n p c k #t #j #i.
-     SentAuth(a,b,app,m)@t & CheckedAuth(a,b,app,m,addr)@j
+  "All a b app auth m addr ack cookie ck s r kind n p c k #t #j #i.
+     SentAuth(a,b,app,auth)@t & Answered(a,b,app,auth,m,addr,ack)@j
      & UsedCookie(b,app,addr,cookie,ck)@j
      & Received(s,r,m,kind,n,p,c,k)@i ==>
      (Ex #h. Sent(s,r,m,kind,n,p,c)@h & h < i)
-     | ((Ex #y. StaticLeak(b)@y & y < i)
-        & ((Ex #x. StaticLeak(a)@x & x < i) | (Ex #x. CookieLeak(b,ck)@x & x < i)))"
-
-// The responder can transmit before the initiator processes ACK.
-// Replaying one unmodified datagram within its session remains possible.
-lemma bidirectional_data_and_replay:
-  exists-trace
-  "Ex a b app m addr n p c k n2 q d k2 #j #s #i #r #u #t #v.
-     CheckedAuth(a,b,app,m,addr)@j & Accepted(a,b,app,m,addr)@i & not (a = b)
-     & Sent('B','A',m,'data',n,p,c)@s & PrivateData(m,k,p)@s
-     & Received('B','A',m,'data',n,p,c,k)@r
-     & Received('B','A',m,'data',n,p,c,k)@u
-     & Sent('A','B',m,'data',n2,q,d)@t & PrivateData(m,k2,q)@t
-     & Received('A','B',m,'data',n2,q,d,k2)@v
-     & j < s & s < i & i < r & r < u & u < t & t < v
-     & not (Ex x #h. StaticLeak(x)@h)
-     & not (Ex x ck #h. CookieLeak(x,ck)@h)"
+     | ((Ex #x. StaticLeak(a)@x & x < i)
+        & (Ex #y. StaticLeak(b)@y & y < i)
+        & (Ex #z. CookieLeak(b,ck)@z & z < i))"
 
 end

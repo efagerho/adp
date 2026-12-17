@@ -4,24 +4,34 @@ begin
 builtins: symmetric-encryption
 functions: sid/1, a2b/1, b2a/1
 
-// A matching exchange with a secret master. The network chooses whether
-// and when A receives the acknowledgement. It may learn the session master.
-rule Checked:
-  [ Fr(~m), In(<$src,$dst>) ]
+// Isolate record and probe behaviour from the KEMs. B has constructed
+// an ACK but has only pending state until it receives confirmation.
+rule Issue_ACK:
+  [ Fr(~m), Fr(~token), In(<$src,$dst>) ]
   --[ Checked(~m) ]->
-  [ !Session('B','A',~m,$src,b2a(~m),a2b(~m)), AwaitAck(~m,$dst), Out(sid(~m)) ]
+  [ Pending(~m,$src,~token), AwaitAck(~m,$dst,~token),
+    Retry(~m,~token), !CanReveal(~m) ]
 
-rule Accepted:
-  [ AwaitAck(m,addr) ]
-  --[ Accepted(m) ]->
-  [ !Session('A','B',m,addr,a2b(m),b2a(m)) ]
+rule Accept_ACK:
+  [ AwaitAck(m,addr,token) ]
+  --[ Opened(m) ]->
+  [ !Session('A','B',m,addr,a2b(m),b2a(m)), InitialReply(m,token) ]
 
 rule Reveal:
-  [ !Session('B','A',m,addr,tx,rx) ]
+  [ !CanReveal(m) ]
   --[ Reveal(m) ]->
   [ Out(m) ]
 
 #include "data.inc"
+#include "confirmation.inc"
+
+// One retry of the ACK token. Conservatively allow a late retry.
+rule Retry_ping:
+  let c = seal(m,'ping',~n,~token,b2a(m))
+  in
+  [ Retry(m,~token), Fr(~n) ]
+  --[ Sent('B','A',m,'ping',~n,~token,c), RetriedProbe(m,~token) ]->
+  [ Out(<'v1','ping',sid(m),~n,c>) ]
 
 // Abstract from timer scheduling. An outstanding probe can be confirmed
 // once, and only by an authenticated PONG for its own session and token.
@@ -67,16 +77,36 @@ lemma authenticated_records:
      (Ex #h. Sent(s,r,m,kind,n,p,c)@h & h < i)
      | (Ex #h. Reveal(m)@h & h < i)"
 
-lemma probe_possible:
+lemma retry_confirms:
   exists-trace
-  "Ex m tok c d n nr k kr #j #s #i #r #u.
-     Checked(m)@j & Accepted(m)@i
-     & Sent('B','A',m,'ping',n,tok,c)@s
+  "Ex m tok n c nr d k kr #i #s #r #u.
+     Opened(m)@i & RetriedProbe(m,tok)@s
      & Received('B','A',m,'ping',n,tok,c,k)@r
      & Sent('A','B',m,'pong',nr,tok,d)@r
      & Received('A','B',m,'pong',nr,tok,d,kr)@u
-     & j < s & s < i & i < r & r < u
+     & Confirmed(m,'pong')@u & i < s & s < r & r < u
      & not (Ex x #h. Reveal(x)@h)"
+
+lemma probe_possible:
+  exists-trace
+  "Ex m tok n c nr d k kr #j #s #r #u.
+     Confirmed(m,'data')@j & Sent('B','A',m,'ping',n,tok,c)@s
+     & Received('B','A',m,'ping',n,tok,c,k)@r
+     & Sent('A','B',m,'pong',nr,tok,d)@r
+     & Received('A','B',m,'pong',nr,tok,d,kr)@u
+     & j < s & s < r & r < u
+     & not (Ex x #h. Reveal(x)@h)"
+
+lemma confirmation_once:
+  "All m k k2 #i #j. Confirmed(m,k)@i & Confirmed(m,k2)@j ==> #i = #j"
+
+lemma confirmation_requires_ack:
+  "All m kind #i. Confirmed(m,kind)@i ==>
+     (Ex #j. Opened(m)@j & j < i) | (Ex #j. Reveal(m)@j & j < i)"
+
+lemma responder_waits:
+  "All m n p c #i. Sent('B','A',m,'data',n,p,c)@i ==>
+     (Ex kind #j. Confirmed(m,kind)@j & j < i)"
 
 lemma probe_once:
   "All peer local m n token c k n2 c2 k2 #i #j.
@@ -85,7 +115,7 @@ lemma probe_once:
 
 lemma pong_confirms_ack:
   "All m n token c k #i. Received('A','B',m,'pong',n,token,c,k)@i ==>
-     (Ex #h. Accepted(m)@h & h < i)
+     (Ex #h. Opened(m)@h & h < i)
      | (Ex #h. Reveal(m)@h & h < i)"
 
 end
