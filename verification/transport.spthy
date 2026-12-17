@@ -60,7 +60,6 @@ lemma bidirectional_data_and_replay [heuristic={witness}, hide_lemma=pong_token_
     & not (Ex other #z. Allocated(other)@z & not (#z = #j))
     & not (Ex other #z. Opened(other)@z & not (#z = #i))
     & not (Ex who #z. StaticLeak(who)@z)
-    & not (Ex who #z. GuardLeak(who)@z)
     & not (Ex who key #z. CookieLeak(who,key)@z)"
 
 lemma handshake_probe_recovery [heuristic={witness}, hide_lemma=pong_token_source]:
@@ -79,7 +78,6 @@ lemma handshake_probe_recovery [heuristic={witness}, hide_lemma=pong_token_sourc
     & not (Ex other #z. Allocated(other)@z & not (#z = #j))
     & not (Ex other #z. Opened(other)@z & not (#z = #i))
     & not (Ex who #z. StaticLeak(who)@z)
-    & not (Ex who #z. GuardLeak(who)@z)
     & not (Ex who key #z. CookieLeak(who,key)@z)"
 
 lemma handshake_regular_probe [heuristic={witness}, hide_lemma=pong_token_source]:
@@ -100,7 +98,6 @@ lemma handshake_regular_probe [heuristic={witness}, hide_lemma=pong_token_source
     & not (Ex other #z. Allocated(other)@z & not (#z = #j))
     & not (Ex other #z. Opened(other)@z & not (#z = #i))
     & not (Ex who #z. StaticLeak(who)@z)
-    & not (Ex who #z. GuardLeak(who)@z)
     & not (Ex who key #z. CookieLeak(who,key)@z)"
 
 lemma handshake_idle_confirmation [heuristic={witness}, hide_lemma=pong_token_source]:
@@ -116,7 +113,6 @@ lemma handshake_idle_confirmation [heuristic={witness}, hide_lemma=pong_token_so
     & not (Ex other #z. Allocated(other)@z & not (#z = #j))
     & not (Ex other #z. Opened(other)@z & not (#z = #i))
     & not (Ex who #z. StaticLeak(who)@z)
-    & not (Ex who #z. GuardLeak(who)@z)
     & not (Ex who key #z. CookieLeak(who,key)@z)"
 
 // Establish the receive direction before tracing the incoming ciphertext.

@@ -17,9 +17,9 @@ The script runs the three trace theories and the privacy theory with `--diff`. I
 The [shared rules](handshake.inc) expose the authenticated public-key directory. A sends its encrypted reference in `INIT`. B resolves the reference, encapsulates to A’s static key and seals the reference and authentication key in an address-bound cookie. The only output of the challenge rule is the network message.
 
 - `challenge_transcript` binds A’s response to the original `INIT` and B’s challenge. `cookie_binding` checks the application, responder, client identity, source address, authentication key and epoch.
-- `responder_agreement` and `authenticated_allocation` require a matching client proof covering the ephemeral public key before B allocates state on flight three. The exceptions are prior disclosure of A’s static key or both cookie keys for that epoch. Disclosure of B’s static key alone does not excuse a missing client proof.
-- `initiator_agreement` requires a matching admission and master before A accepts the `ACK`, unless B’s static key or both relevant cookie keys leaked first. `initiator_transcript` and `responder_transcript` check that each peer agrees on the challenge and the authenticated exchange in flight order.
-- `honest_exchange` exercises a duplicate `AUTH` before A accepts. `unique_initiation`, `accepted_once` and `reference_key_used_once` check uniqueness. `aead_nonce_unique` in the transport theory covers the encrypted reference, both cookie seals, the challenge and session records.
+- `responder_agreement` and `authenticated_allocation` require a matching client proof covering the ephemeral public key before B allocates state on flight three. The exceptions are prior disclosure of A’s static key or the cookie key for that epoch. Disclosure of B’s static key alone does not excuse a missing client proof.
+- `initiator_agreement` requires a matching admission and master before A accepts the `ACK`, unless B’s static key or the key that sealed the cookie leaked first. `initiator_transcript` and `responder_transcript` check that each peer agrees on the challenge and the authenticated exchange in flight order.
+- `honest_exchange` exercises a duplicate `AUTH` before A accepts. `unique_initiation`, `accepted_once` and `reference_key_used_once` check uniqueness. `aead_nonce_unique` in the transport theory covers the encrypted reference, the cookie, the challenge and session records.
 
 ### Cookie consumption
 
@@ -27,13 +27,15 @@ Each epoch starts with an empty `Spent` table. On a valid `AUTH`, B atomically t
 
 ## Key disclosure and forward secrecy
 
-The adversary may obtain static keys, the responder’s guard key and individual epoch keys independently at any time. The [authentication lemmas](security.inc) and [forward-secrecy lemmas](forward.inc) distinguish the early key from the traffic keys.
+The adversary may obtain static keys and individual cookie keys independently at any time. The [authentication lemmas](security.inc) and [forward-secrecy lemmas](forward.inc) distinguish the early key from the traffic keys.
 
 | Disclosure | Consequence in the model |
 |---|---|
 | B’s static key | The reference key and derived nonce become recoverable from a recorded `INIT`. See `reference_protection` and `reference_disclosure`. |
 | Both static keys after acceptance | The adversary can recover the authentication key `k`. See `late_static_disclosure`. |
-| Guard key and relevant epoch key | The adversary can forge an admission for an unchallenged address without a static key. See `joint_cookie_compromise`. |
+| One cookie key before admission | The adversary can forge an admission for an unchallenged address without either static key. See `cookie_compromise`. |
+| The matching cookie key after `AUTH` | A can accept a forged `ACK` with a master known to the adversary even if B never allocates a session. See `cookie_compromise_forged_ack`. |
+| The matching cookie key after acceptance | The adversary can recover `k` from the recorded cookie without either static key. See `late_cookie_disclosure`. |
 | All of the above | For matching honest `AUTH` and admission events, the ephemeral secret, master and both traffic keys remain secret. See `ephemeral_secrecy` and `traffic_secrecy`. |
 
 Matching events agree on both identities, application, address, cookie, authentication key and ephemeral public key. The matching-session result assumes the ephemeral private key and encapsulation secret remain unavailable. `initiator_accepted_secrecy` and `responder_key_secrecy` start from one party’s local event and account for impersonation before acceptance or admission.

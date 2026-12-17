@@ -5,9 +5,9 @@ begin
 
 // The candidate order is fixed across worlds. Both keys are public.
 rule Directory:
-  [ Fr(~left), Fr(~right), Fr(~b), Fr(~ck), Fr(~g) ]
+  [ Fr(~left), Fr(~right), Fr(~b), Fr(~ck) ]
   -->
-  [ !Candidates(pk(~left),pk(~right),pk(~b),~ck,~g),
+  [ !Candidates(pk(~left),pk(~right),pk(~b),~ck),
     Out(<pk(~left),pk(~right),pk(~b)>) ]
 
 // An impostor can solicit INIT but needs the pinned key to answer it.
@@ -15,9 +15,9 @@ rule Start:
   let a = h(diff(x,y))
       hdr = head($app,h(bpk),~n,aenc(~sb,bpk))
   in
-  [ !Candidates(x,y,bpk,ck,g), In($app), Fr(~n), Fr(~sb) ]
+  [ !Candidates(x,y,bpk,ck), In($app), Fr(~n), Fr(~sb) ]
   --[ Started() ]->
-  [ Request(x,y,bpk,ck,g,$app,~n,~sb), Out(hdr), Out(refbox(~sb,hdr,a)) ]
+  [ Request(x,y,bpk,ck,$app,~n,~sb), Out(hdr), Out(refbox(~sb,hdr,a)) ]
 
 // Compare the visible fields of equal-length honest exchanges, including
 // the encrypted first payload. Omit repeated values and constant tags.
@@ -29,14 +29,14 @@ rule Honest_exchange:
       nc = <~pref,~tail>
       cta = aenc(~sa,apk)
       k = earlykey(~sa,sb,msg,cta,$src,nc,$app,a,b)
-      c = ticket(ck,g,nc,$app,b,$src,a,k)
+      c = ticket(ck,nc,$app,b,$src,a,k)
       cte = aenc(~se,pk(~e))
       m = finalkey(k,~se,c,pk(~e),$app,a,b,~tok)
   in
-  [ Request(x,y,bpk,ck,g,$app,n,sb), In($src), Fr(~sa), Fr(~pref),
+  [ Request(x,y,bpk,ck,$app,n,sb), In($src), Fr(~sa), Fr(~pref),
     Fr(~tail), Fr(~e), Fr(~se), Fr(~tok), Fr(~nr) ]
   --[ HonestRun() ]->
-  [ Out(nc), Out(box(ck,g,nc,$app,b,$src,a,k)),
+  [ Out(nc), Out(box(ck,nc,$app,b,$src,a,k)),
     Out(challenge(sb,msg,c,cta,$src)), Out(pk(~e)),
     Out(client(k,c,pk(~e),$app,a,b)), Out(cte), Out(~tok), Out(server(m)),
     Out(sid(m)), Out(~nr), Out(seal(m,'data',~nr,'payload',a2b(m))) ]

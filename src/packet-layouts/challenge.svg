@@ -1,11 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="720" height="270" viewBox="0 0 720 270" role="img" aria-labelledby="title description">
   <title id="title">CHALLENGE packet layout</title>
-  <desc id="description">CHALLENGE, B → A, 1,228 bytes. Version at 0, Type at 1, Cookie at 2, {ct_A || Observed_Addr} at 106, Tag at 1212.</desc>
+  <desc id="description">CHALLENGE, B → A, 1,212 bytes. Version at 0, Type at 1, Cookie at 2, {ct_A || Observed_Addr} at 90, Tag at 1196. Cookie offsets are 0 for Nonce_C, 24 for {Identity_Ref || k}, 72 for the tag and 88 for the end.</desc>
   <rect x="0" y="0" width="720" height="270" rx="8" fill="#ffffff" stroke="none"/>
   <rect x="28" y="12" width="124" height="32" rx="6" fill="#354d82" stroke="none"/>
   <text x="90" y="34" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="17" fill="white" font-weight="bold">CHALLENGE</text>
   <text x="166" y="33" text-anchor="start" font-family="Helvetica, sans-serif" font-size="16" fill="#354d82" font-weight="bold">B → A</text>
-  <text x="692" y="33" text-anchor="end" font-family="Helvetica, sans-serif" font-size="16" fill="#172f40">1,228 bytes</text>
+  <text x="692" y="33" text-anchor="end" font-family="Helvetica, sans-serif" font-size="16" fill="#172f40">1,212 bytes</text>
   <rect x="28" y="78" width="84" height="56" rx="0" fill="#e5ecef" stroke="#91a1ac"/>
   <path d="M28 73 v5" stroke="#647985"/>
   <text x="28" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">0</text>
@@ -20,41 +20,36 @@
   <path d="M196 73 v5" stroke="#647985"/>
   <text x="196" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">2</text>
   <text x="266" y="100" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Cookie</text>
-  <text x="266" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">104 B</text>
+  <text x="266" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">88 B</text>
   <rect x="337" y="78" width="246" height="56" rx="0" fill="#fff5dc" stroke="#91a1ac"/>
   <path d="M337 73 v5" stroke="#647985"/>
-  <text x="337" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">106</text>
+  <text x="337" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">90</text>
   <text x="460" y="100" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">{ct_A || Observed_Addr}</text>
   <text x="460" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">1,088 + 18 B</text>
   <rect x="583" y="78" width="109" height="56" rx="0" fill="#fff5dc" stroke="#91a1ac"/>
   <path d="M583 73 v5" stroke="#647985"/>
-  <text x="583" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">1212</text>
+  <text x="583" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">1196</text>
   <text x="637" y="100" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Tag</text>
   <text x="637" y="121" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">16 B</text>
   <path d="M692 73 v5" stroke="#647985"/>
-  <text x="692" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">1228</text>
-  <text x="28" y="165" text-anchor="start" font-family="Helvetica, sans-serif" font-size="15" fill="#354d82" font-weight="bold">Cookie  /  104 bytes</text>
+  <text x="692" y="69" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">1212</text>
+  <text x="28" y="165" text-anchor="start" font-family="Helvetica, sans-serif" font-size="15" fill="#354d82" font-weight="bold">Cookie  /  88 bytes</text>
   <text x="692" y="165" text-anchor="end" font-family="Helvetica, sans-serif" font-size="13" fill="#172f40">Offsets relative to Cookie</text>
   <rect x="28" y="200" width="154" height="56" rx="0" fill="#f0f4fb" stroke="#91a1ac"/>
   <path d="M28 195 v5" stroke="#647985"/>
   <text x="28" y="191" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">0</text>
   <text x="105" y="222" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Nonce_C</text>
   <text x="105" y="243" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">24 B</text>
-  <rect x="182" y="200" width="232" height="56" rx="0" fill="#fff5dc" stroke="#91a1ac"/>
+  <rect x="182" y="200" width="356" height="56" rx="0" fill="#fff5dc" stroke="#91a1ac"/>
   <path d="M182 195 v5" stroke="#647985"/>
   <text x="182" y="191" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">24</text>
-  <text x="298" y="222" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">{Identity_Ref || k}</text>
-  <text x="298" y="243" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">16 + 32 B</text>
-  <rect x="414" y="200" width="166" height="56" rx="0" fill="#fff5dc" stroke="#91a1ac"/>
-  <path d="M414 195 v5" stroke="#647985"/>
-  <text x="414" y="191" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">72</text>
-  <text x="497" y="222" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Sealed inner tag</text>
-  <text x="497" y="243" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">16 B</text>
-  <rect x="580" y="200" width="112" height="56" rx="0" fill="#f0f4fb" stroke="#91a1ac"/>
-  <path d="M580 195 v5" stroke="#647985"/>
-  <text x="580" y="191" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">88</text>
-  <text x="636" y="222" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Outer tag</text>
-  <text x="636" y="243" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">16 B</text>
+  <text x="360" y="222" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">{Identity_Ref || k}</text>
+  <text x="360" y="243" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">16 + 32 B</text>
+  <rect x="538" y="200" width="154" height="56" rx="0" fill="#fff5dc" stroke="#91a1ac"/>
+  <path d="M538 195 v5" stroke="#647985"/>
+  <text x="538" y="191" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">72</text>
+  <text x="615" y="222" text-anchor="middle" font-family="Menlo, monospace" font-size="14" fill="#172f40" font-weight="bold">Tag</text>
+  <text x="615" y="243" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#304b59">16 B</text>
   <path d="M692 195 v5" stroke="#647985"/>
-  <text x="692" y="191" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">104</text>
+  <text x="692" y="191" text-anchor="middle" font-family="Menlo, monospace" font-size="12" fill="#405969">88</text>
 </svg>

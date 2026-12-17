@@ -34,7 +34,7 @@ ADP version 1 (`0x01`) uses a fixed suite and carries no certificates. Peers MUS
 | Key derivation and MAC | KMAC256 ([SP 800-185](https://csrc.nist.gov/pubs/sp/800/185/final), [SP 800-108 Rev. 1, §4.4](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-108r1-upd1.pdf#page=19)) | 32-byte output, distinct [customization string](#4-key-derivation) per purpose |
 | Authenticated encryption (AEAD) | `AEAD_XChaCha20_Poly1305` ([draft-irtf-cfrg-xchacha-03, §2](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-xchacha-03#section-2)) | 32-byte key, 24-byte nonce, 16-byte tag |
 
-At startup B independently samples `K_guard, K_curr ← {0,1}²⁵⁶`. Every five seconds B erases any `K_prev`, sets `K_prev := K_curr` and samples a fresh `K_curr ← {0,1}²⁵⁶`. A [cookie](#cookie) expires at the second epoch boundary after issuance. These keys and the authenticated directory are independent of incoming attempts.
+At startup B samples a cookie key `K_curr ← {0,1}²⁵⁶`. Every five seconds B erases any `K_prev`, sets `K_prev := K_curr` and samples a fresh `K_curr ← {0,1}²⁵⁶`. A [cookie](#cookie) expires at the second epoch boundary after issuance. These keys and the authenticated directory are independent of incoming attempts.
 
 ## 3. Handshake Sequence
 
@@ -75,13 +75,12 @@ Fields        := ct_A || Observed_Addr
 T             := H(INIT || Fields || Nonce_C || App_ID || id_A || id_B)
 k             := D("auth", ss_A || ss_B, T)
 AAD_C         := App_ID || id_B || Observed_Addr
-Inner         := Seal(K_guard, Nonce_C, AAD_C || H(K_curr), Identity_Ref || k)
-Cookie        := Nonce_C || Seal(K_curr, Nonce_C, AAD_C, Inner)
+Cookie        := Nonce_C || Seal(K_curr, Nonce_C, AAD_C, Identity_Ref || k)
 AAD_CH        := 0x01 || 0x02 || Cookie
 CHALLENGE     := AAD_CH || Seal(K_ch, Nonce_C, AAD_CH, Fields)
 ```
 
-The three seals using `Nonce_C` have independent keys. The inner seal binds the epoch and protects `k` if the outer key leaks. After sending `CHALLENGE`, B retains neither `k` nor the static KEM secrets. It recovers `k` from the returned cookie.
+The cookie and challenge use the same `Nonce_C` under independent keys. After sending `CHALLENGE`, B retains neither `k` nor the static KEM secrets. It recovers `k` from the returned cookie.
 
 **Client authentication.** After opening `CHALLENGE`, A derives `k` and generates a fresh ML-KEM-512 key pair. The MAC covers the returned cookie and the entire 800-byte public key.
 
@@ -140,17 +139,17 @@ A sends its encrypted reference and pads `INIT` with 78 zero bytes to cover the 
 
 <div id="challenge"></div>
 
-[![CHALLENGE from B to A, 1,228 bytes. Cookie and encrypted ct_A and Observed_Addr.](packet-layouts/challenge.svg)](packet-layouts/challenge.svg)
+[![CHALLENGE from B to A, 1,212 bytes. Cookie and encrypted ct_A and Observed_Addr.](packet-layouts/challenge.svg)](packet-layouts/challenge.svg)
 
-<a id="cookie"></a>B returns a 104-byte address-bound cookie and challenges A’s registered key. The cookie contains a 24-byte nonce, 48 encrypted bytes and two 16-byte tags. B retains no request state.
+<a id="cookie"></a>B returns an 88-byte address-bound cookie and challenges A’s registered key. The cookie contains a 24-byte nonce, 48 encrypted bytes and a 16-byte tag. B retains no request state.
 
 <a id="observed-addr"></a>A checks the source endpoint and opens the encrypted fields with `K_ch` and `Nonce_C`. The key binds the complete `INIT`. A takes `Observed_Addr` from the authenticated plaintext.
 
 <div id="auth"></div>
 
-[![AUTH from A to B, 938 bytes. Cookie, epk_A and Client_MAC.](packet-layouts/auth.svg)](packet-layouts/auth.svg)
+[![AUTH from A to B, 922 bytes. Cookie, epk_A and Client_MAC.](packet-layouts/auth.svg)](packet-layouts/auth.svg)
 
-A returns the cookie verbatim. B constructs `AAD_C` from the source of `AUTH`, tries `K_curr` then `K_prev`, and uses the successful epoch key’s hash to open the inner seal. B requires a unique match for the recovered reference, verifies `Client_MAC` and validates `epk_A` before [admission](#sid) or encapsulation.
+A returns the cookie verbatim. B reconstructs `AAD_C` using the source of `AUTH` and opens the cookie with `K_curr` or, on failure, `K_prev`. B requires a unique match for the recovered reference, verifies `Client_MAC` and validates `epk_A` before [admission](#sid) or encapsulation.
 
 <div id="ack"></div>
 
@@ -204,18 +203,18 @@ A round fails if no `PONG` matches the outstanding token and `SID` within 30 sec
 
 ## 9. Security Properties Satisfied
 
-- **Mutual authentication.** With authentic [vote-account bindings](#setup), `Client_MAC` proves A’s possession of `sk_A` and binds `epk_A` to A. `Server_MAC` authenticates B and confirms the session keys. The fifth flight confirms the same keys to B.
+- **Mutual authentication.** Given authentic [vote-account bindings](#setup) and secret cookie keys, `Client_MAC` proves A’s possession of `sk_A` and binds `epk_A` to A. `Server_MAC` authenticates B and confirms the session keys. The fifth flight confirms the same keys to B.
 - <a id="forward-secrecy"></a>**Post-quantum traffic forward secrecy.** For a passively recorded honest exchange, later disclosure of both static private keys exposes `k`. Recovering the traffic keys still requires `ss_E`. Once the peers erase the ephemeral secrets, this protection relies on ML-KEM-512 ([NIST Category 1](https://www.rfc-editor.org/rfc/rfc9936.html#appendix-B)).
-- **Initiator identity privacy.** The encrypted reference hides A’s identifier from a passive observer without `sk_B`. Network metadata can still identify A.
+- **Initiator identity privacy.** A’s reference remains hidden from a passive observer who lacks both `sk_B` and the corresponding cookie key. Network metadata can still identify A.
 - <a id="return-routability"></a>**Return routability.** The cookie binds `INIT` and `AUTH` to the same observed source IP and UDP port for five to ten seconds. This assumes an off-path adversary cannot observe the challenge.
-- **Amplification.** The 1,228-byte `CHALLENGE` is smaller than the 1,232-byte `INIT`. The 834-byte `ACK` is smaller than the 938-byte `AUTH`.
+- **Amplification.** The 1,212-byte `CHALLENGE` is smaller than the 1,232-byte `INIT`. The 834-byte `ACK` is smaller than the 922-byte `AUTH`.
 - **Session binding.** The key schedule binds both identities, `App_ID`, the encrypted reference, all three KEM ciphertexts, the ephemeral public key, cookie, observed endpoint and token. Directional keys separate traffic. Only flight five and subsequent packets carry `SID`.
 - **Address reporting.** `CHALLENGE` authenticates B’s view of A’s NAT mapping. A can detect an unexpected relay address if it knows its expected mapping.
 
 ## 10. Standard Security Properties Not Satisfied
 
 - **Forward secrecy of identity.** The reference is encrypted before the ephemeral exchange. Later compromise of `sk_B` reveals recorded initiator references and observed addresses.
-- **Joint cookie-key compromise.** Disclosure of both `K_guard` and a live epoch key permits forged admissions and exposes `k` for that epoch. Either key alone is insufficient. Recorded traffic still depends on `ss_E`.
+- **Cookie-key compromise.** Disclosure of `K_curr` or `K_prev` exposes `Identity_Ref` and `k` in cookies sealed with that key. While B accepts the key, an attacker can forge `AUTH` for any validator and source address by choosing `k`. An attacker who observes A’s `AUTH` can also use the recovered `k` to forge `ACK`. Decrypting recorded traffic from honest exchanges still requires `ss_E`.
 - **CPU exhaustion.** A valid `INIT` can cost B one ML-KEM-768 decapsulation and one ML-KEM-768 encapsulation before address verification. Identity quotas apply only after authentication.
 - **Traffic privacy.** Observers can test candidate `App_ID` and `pk_B` pairs against the public `Target_Hint`. IP addresses, ports, packet sizes and timing remain visible. Known validator endpoints can identify the initiator despite reference encryption.
 - **Intra-session replay protection.** A valid `DATA` packet can be accepted repeatedly while its `SID` is active. This includes the datagram that confirmed A’s key.
@@ -229,9 +228,9 @@ Yes. On flight three B verifies both the address-bound cookie and `Client_MAC` b
 
 ### Why use ML-KEM-512 for the ephemeral key?
 
-The two static keys use ML-KEM-768. With ML-KEM-512, A’s [ephemeral public key](#auth) fits in flight three (`AUTH`, 138 + 800 = 938 bytes) and B’s [ciphertext](#ack) fits in flight four (`ACK`, 66 + 768 = 834 bytes). Flight five carries only a [standard record](#data). At the IPv6 minimum MTU the application has the full `1,232 − (2 + 16 + 24 + 16) = 1,174` bytes after the header, session identifier, nonce and tag.
+The two static keys use ML-KEM-768. With ML-KEM-512, A’s [ephemeral public key](#auth) fits in flight three (`AUTH`, 122 + 800 = 922 bytes) and B’s [ciphertext](#ack) fits in flight four (`ACK`, 66 + 768 = 834 bytes). Flight five carries only a [standard record](#data). At the IPv6 minimum MTU the application has the full `1,232 − (2 + 16 + 24 + 16) = 1,174` bytes after the header, session identifier, nonce and tag.
 
-An ML-KEM-768 ephemeral public key would push `AUTH` to 1,322 bytes. Reversing the exchange would put B’s ephemeral public key in `ACK` and force A to send a 1,088-byte ciphertext in flight five, leaving just 86 application bytes. Using ML-KEM-512 makes [forward secrecy](#forward-secrecy) depend on a Category 1 KEM.
+An ML-KEM-768 ephemeral public key would push `AUTH` to 1,306 bytes. Reversing the exchange would put B’s ephemeral public key in `ACK` and force A to send a 1,088-byte ciphertext in flight five, leaving just 86 application bytes. Using ML-KEM-512 makes [forward secrecy](#forward-secrecy) depend on a Category 1 KEM.
 
 ### What would a third round trip buy?
 
@@ -239,7 +238,7 @@ A seven-flight proposal adds a [stateless address check](https://www.rfc-editor.
 
 1. **Flights 1–2.** A pads `INIT` to cover the reply. B returns its epoch public key and a cookie authenticating the source IP and port, application, target, nonce and epoch public key. B computes one MAC per request.
 2. **Flights 3–4.** A returns the cookie with `ct_B` and its encrypted reference. B checks the cookie before any per-client KEM operation, then sends `ct_A` and the authentication cookie.
-3. **Flights 5–6.** A replaces the 800-byte public key in `AUTH` with a 1,088-byte encapsulation to B’s epoch key. The client MAC covers this ciphertext, bringing `AUTH` to 1,226 bytes. B verifies the cookie and client MAC before decapsulation or allocation. Both peers derive traffic keys from the static and ephemeral secrets and the full transcript. B confirms the exchange in a 66-byte `ACK`.
+3. **Flights 5–6.** A replaces the 800-byte public key in `AUTH` with a 1,088-byte encapsulation to B’s epoch key. The client MAC covers this ciphertext, bringing `AUTH` to 1,210 bytes. B verifies the cookie and client MAC before decapsulation or allocation. Both peers derive traffic keys from the static and ephemeral secrets and the full transcript. B confirms the exchange in a 66-byte `ACK`.
 4. **Flight 7.** A sends a full `DATA` datagram or an idle `PONG`.
 
 This would defer both static KEM operations until address verification and use a Category 3 KEM for forward secrecy. Reachable senders could still trigger KEM work. Sessions in one epoch share B’s ephemeral key, so forward secrecy depends on B erasing that key after the overlap with the next epoch. This proposal has yet to be verified.

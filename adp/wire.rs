@@ -21,7 +21,7 @@ pub(crate) fn check_payload(bytes: &[u8]) -> std::io::Result<()> {
 
 pub type AppId = [u8; 16];
 pub type SessionId = [u8; 16];
-pub(crate) type Cookie = [u8; 104];
+pub(crate) type Cookie = [u8; 88];
 pub(crate) type Ciphertext = [u8; 1088];
 pub(crate) const REF_AAD_LEN: usize = 2 + 16 + 16 + 1088 + 78;
 
@@ -123,12 +123,12 @@ impl<'a> Packet<'a> {
                     encrypted_ref: take(&mut body)?,
                 })
             }
-            (CHALLENGE, 1228) => Self::Challenge(Challenge {
+            (CHALLENGE, 1212) => Self::Challenge(Challenge {
                 cookie: take(&mut body)?,
-                header: &bytes[..106],
+                header: &bytes[..90],
                 encrypted: body,
             }),
-            (AUTH, 938) => Self::Auth(Auth {
+            (AUTH, 922) => Self::Auth(Auth {
                 bytes,
                 cookie: take(&mut body)?,
                 epk: take(&mut body)?,

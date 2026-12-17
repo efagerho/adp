@@ -99,9 +99,9 @@ fn no_state_until_both_checks_pass() {
     let wrong = Initiator::new(&a, &pin, [1; 16]).start();
     assert!(b.challenge(init_packet(&wrong.init), src, now).is_none());
     let challenge = b.challenge(init_packet(&attempt.init), src, now).unwrap();
-    check_length(&challenge, 1228);
+    check_length(&challenge, 1212);
     assert!(i.start().answer(challenge_packet(&challenge)).is_none());
-    for off in [2, 26, 105, 106, 1194, 1227] {
+    for off in [2, 26, 74, 89, 90, 1178, 1196, 1211] {
         assert!(
             attempt
                 .answer(challenge_packet(&flip(&challenge, off)))
@@ -109,9 +109,9 @@ fn no_state_until_both_checks_pass() {
         );
     }
     let pending = attempt.answer(challenge_packet(&challenge)).unwrap();
-    check_length(&pending.auth, 938);
-    assert_eq!(&pending.auth[2..106], &challenge[2..106]);
-    for off in [2, 26, 105, 106, 905, 906, 937] {
+    check_length(&pending.auth, 922);
+    assert_eq!(&pending.auth[2..90], &challenge[2..90]);
+    for off in [2, 26, 74, 89, 90, 889, 890, 921] {
         assert!(
             b.acknowledge(auth_packet(&flip(&pending.auth, off)), src, now)
                 .is_none()
@@ -432,7 +432,10 @@ async fn client_retries_missing_flights() {
             .challenge(init_packet(&buf[..size]), from, Instant::now())
             .unwrap();
         let challenge_sent = Instant::now();
-        socket.send(&flip(&challenge, 1227)).await.unwrap();
+        socket
+            .send(&flip(&challenge, challenge.len() - 1))
+            .await
+            .unwrap();
         socket.send(&challenge).await.unwrap();
         let size = socket.recv(&mut buf).await.unwrap();
         let auth = buf[..size].to_vec();
@@ -514,7 +517,7 @@ fn initiator_matches_wire_equations() {
     assert_eq!(r, &id_a[..16]);
     let (ct_a, sa) = a.public_key().key.encapsulate();
     let src = wire::address(addr(4040));
-    let cookie = [3; 104];
+    let cookie = [3; 88];
     let nc = &cookie[..24];
     let t = hash(&[init, &ct_a, &src, nc, &APP, id_a, id_b]);
     let early = mac(&[sa.as_slice(), sb.as_slice()].concat(), b"auth", &[&t]);
@@ -529,16 +532,16 @@ fn initiator_matches_wire_equations() {
     ));
     let pending = attempt.answer(challenge_packet(&challenge)).unwrap();
     assert_eq!(
-        &pending.auth[906..],
+        &pending.auth[890..],
         mac(
             early.as_ref(),
             b"client",
-            &[&pending.auth[..906], &APP, id_a, id_b]
+            &[&pending.auth[..890], &APP, id_a, id_b]
         )
         .as_ref()
     );
     use ml_kem::{EncapsulationKey512, TryKeyInit};
-    let epk = EncapsulationKey512::new_from_slice(&pending.auth[106..906]).unwrap();
+    let epk = EncapsulationKey512::new_from_slice(&pending.auth[90..890]).unwrap();
     let (ct_e, ss_e) = epk.encapsulate();
     let token = [7; 16];
     let mut ack = wire::packet(wire::ACK, &[&cookie[..16], &ct_e, &token]);

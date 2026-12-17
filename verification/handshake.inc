@@ -7,7 +7,7 @@ presort: s
 prio:
   regex "WaitChallenge|WaitAck|!Epoch|!Identity|!Directory"
 prio:
-  regex "IssuedToken|!KU\( ~(sa|sb|se|g|ck|sk|b|a|p)( |\.)"
+  regex "IssuedToken|!KU\( ~(sa|sb|se|ck|sk|b|a|p)( |\.)"
 prio:
   regex "!KU\( (master|a2b|b2a|client|server|early|kc|kr|nr)\("
 prio:
@@ -19,40 +19,35 @@ prio:
 deprio:
   regex "!KU\( sid\(|!KU\( ~token"
 
-// Resolve both seals before exploring the authentication proof.
+// Resolve the cookie before exploring the authentication proof.
 tactic: cookie
 presort: s
 prio:
   regex "!Epoch|!Identity|!Directory"
 prio:
-  regex "!KU\( ~(ck|g)|!KU\( senc\(senc|!KU\( senc\(<ref16"
+  regex "!KU\( ~ck|!KU\( senc\(<ref16"
 prio:
   regex "!Directory|!Epoch|∥"
 deprio:
   regex "!KU\( client"
 
 rule New_identity:
-  [ Fr(~sk), Fr(~g) ]
+  [ Fr(~sk) ]
   --[ Honest(h(pk(~sk))) ]->
-  [ !Identity(~sk,~g), !Directory(pk(~sk)), Out(pk(~sk)) ]
+  [ !Identity(~sk), !Directory(pk(~sk)), Out(pk(~sk)) ]
 
 rule Reveal_static:
-  [ !Identity(~sk,~g) ]
+  [ !Identity(~sk) ]
   --[ StaticLeak(h(pk(~sk))) ]->
   [ Out(~sk) ]
 
-rule Reveal_guard:
-  [ !Identity(~b,~g) ]
-  --[ GuardLeak(h(pk(~b))) ]->
-  [ Out(~g) ]
-
 rule New_epoch:
-  [ !Identity(~b,~g), Fr(~ck) ]
+  [ !Identity(~b), Fr(~ck) ]
   -->
-  [ !Epoch(~b,~g,~ck), Spent(~ck,'empty') ]
+  [ !Epoch(~b,~ck), Spent(~ck,'empty') ]
 
 rule Reveal_epoch:
-  [ !Epoch(~b,~g,~ck) ]
+  [ !Epoch(~b,~ck) ]
   --[ CookieLeak(h(pk(~b)),~ck) ]->
   [ Out(~ck) ]
 
@@ -62,7 +57,7 @@ rule Initiator_INIT:
       hdr = head($app,b,~n,aenc(~sb,bpk))
       msg = init(hdr,~sb,a)
   in
-  [ !Identity(~a,~g), !Directory(bpk), In(<$app,$dst>), Fr(~n), Fr(~sb) ]
+  [ !Identity(~a), !Directory(bpk), In(<$app,$dst>), Fr(~n), Fr(~sb) ]
   --[ Started(a,b,$app,msg), Encapsulated(b,~sb),
       ReferenceKeys(msg,kr(~sb),nr(~sb)), Sealed(kr(~sb),nr(~sb)) ]->
   [ WaitChallenge(~a,bpk,$app,$dst,msg,~sb), Out(msg) ]
@@ -75,13 +70,13 @@ rule Responder_CHALLENGE:
       nc = <~pref,~tail>
       cta = aenc(~sa,apk)
       k = earlykey(~sa,sb,msg,cta,$src,nc,$app,a,b)
-      c = ticket(~ck,~g,nc,$app,b,$src,a,k)
+      c = ticket(~ck,nc,$app,b,$src,a,k)
       reply = challenge(sb,msg,c,cta,$src)
   in
-  [ !Epoch(~b,~g,~ck), !Directory(apk), In(<$src,$dst>), In(msg),
+  [ !Epoch(~b,~ck), !Directory(apk), In(<$src,$dst>), In(msg),
     Fr(~sa), Fr(~pref), Fr(~tail) ]
   --[ Issued(a,b,$app,$src,c,k,~ck), Challenged(msg,c), Encapsulated(a,~sa),
-      Sealed(~g,nc), Sealed(~ck,nc), Sealed(kc(sb,h(msg)),nc) ]->
+      Sealed(~ck,nc), Sealed(kc(sb,h(msg)),nc) ]->
   [ Out(<$dst,'challenge',c,reply>) ]
 
 // A fresh ML-KEM-512 key is authenticated by the two static KEMs.
@@ -99,18 +94,18 @@ rule Initiator_AUTH:
   --[ SentAuth(a,b,app,$obs,c,k,pk(~e)), AnsweredChallenge(msg,c), Ephemeral(pk(~e)) ]->
   [ WaitAck(a,b,app,dst,$obs,c,k,~e), Out(<pk(~e),client(k,c,pk(~e),app,a,b)>) ]
 
-// B opens both cookie layers and checks the client MAC in the only
+// B opens the cookie and checks the client MAC in the only
 // transition that allocates state. A retry reuses this encapsulation.
 rule Responder_ACK:
   let a = h(apk)
       b = h(pk(~b))
-      c = ticket(~ck,~g,<pref,tail>,$app,b,$src,a,k)
+      c = ticket(~ck,<pref,tail>,$app,b,$src,a,k)
       request = auth(k,c,epk,$app,a,b)
       cte = aenc(~se,epk)
       m = finalkey(k,~se,c,epk,$app,a,b,~token)
       reply = ack(m,pref,cte,~token)
   in
-  [ !Epoch(~b,~g,~ck), !Directory(apk), Spent(~ck,seen)[-],
+  [ !Epoch(~b,~ck), !Directory(apk), Spent(~ck,seen)[-],
     In(<$src,$dst>), In(request), Fr(~se), Fr(~token) ]
   --[ Admitted(a,b,$app,$src,c,k,epk,m), UsedCookie(b,$app,$src,c,~ck),
       Insert(~ck,entry(c),seen), Allocated(m), IssuedToken(~token),
