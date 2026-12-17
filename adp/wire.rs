@@ -55,31 +55,39 @@ pub(crate) fn packet(kind: u8, fields: &[&[u8]]) -> Vec<u8> {
 }
 
 pub(crate) enum Packet<'a> {
-    Init {
-        bytes: &'a [u8],
-        hint: &'a [u8; 16],
-        ct: &'a Ciphertext,
-        encrypted_ref: &'a [u8; 32],
-    },
-    Challenge {
-        cookie: &'a Cookie,
-        header: &'a [u8],
-        encrypted: &'a [u8],
-    },
-    Auth {
-        bytes: &'a [u8],
-        cookie: &'a Cookie,
-        epk: &'a [u8; 800],
-        proof: &'a [u8; 32],
-    },
-    Ack {
-        header: &'a [u8],
-        prefix: &'a [u8; 16],
-        ct: &'a [u8; 768],
-        token: &'a [u8; 16],
-        proof: &'a [u8; 32],
-    },
+    Init(Init<'a>),
+    Challenge(Challenge<'a>),
+    Auth(Auth<'a>),
+    Ack(Ack<'a>),
     Record(Record<'a>),
+}
+
+pub(crate) struct Init<'a> {
+    pub bytes: &'a [u8],
+    pub hint: &'a [u8; 16],
+    pub ct: &'a Ciphertext,
+    pub encrypted_ref: &'a [u8; 32],
+}
+
+pub(crate) struct Challenge<'a> {
+    pub cookie: &'a Cookie,
+    pub header: &'a [u8],
+    pub encrypted: &'a [u8],
+}
+
+pub(crate) struct Auth<'a> {
+    pub bytes: &'a [u8],
+    pub cookie: &'a Cookie,
+    pub epk: &'a [u8; 800],
+    pub proof: &'a [u8; 32],
+}
+
+pub(crate) struct Ack<'a> {
+    pub header: &'a [u8],
+    pub prefix: &'a [u8; 16],
+    pub ct: &'a [u8; 768],
+    pub token: &'a [u8; 16],
+    pub proof: &'a [u8; 32],
 }
 
 pub(crate) struct Record<'a> {
@@ -108,31 +116,31 @@ impl<'a> Packet<'a> {
                 if take::<78>(&mut body)? != &[0; 78] {
                     return None;
                 }
-                Self::Init {
+                Self::Init(Init {
                     bytes,
                     hint,
                     ct,
                     encrypted_ref: take(&mut body)?,
-                }
+                })
             }
-            (CHALLENGE, 1228) => Self::Challenge {
+            (CHALLENGE, 1228) => Self::Challenge(Challenge {
                 cookie: take(&mut body)?,
                 header: &bytes[..106],
                 encrypted: body,
-            },
-            (AUTH, 938) => Self::Auth {
+            }),
+            (AUTH, 938) => Self::Auth(Auth {
                 bytes,
                 cookie: take(&mut body)?,
                 epk: take(&mut body)?,
                 proof: take(&mut body)?,
-            },
-            (ACK, 834) => Self::Ack {
+            }),
+            (ACK, 834) => Self::Ack(Ack {
                 header: &bytes[..802],
                 prefix: take(&mut body)?,
                 ct: take(&mut body)?,
                 token: take(&mut body)?,
                 proof: take(&mut body)?,
-            },
+            }),
             (DATA, 58..) | (PING | PONG, 74) => Self::Record(Record {
                 kind,
                 sid: take(&mut body)?,

@@ -1,7 +1,7 @@
 use crate::{
     crypto::{Identity, PublicKey, Secret, hash, mac, open_with_nonce, random, seal_with_nonce},
     session::Session,
-    wire::{self, ACK, AUTH, AppId, CHALLENGE, Cookie, INIT, Packet, REF_AAD_LEN, SessionId},
+    wire::{self, ACK, AUTH, AppId, CHALLENGE, Cookie, INIT, REF_AAD_LEN, SessionId},
 };
 use ml_kem::{
     Decapsulate, DecapsulationKey512, Encapsulate, EncapsulationKey512, Generate, KeyExport,
@@ -47,7 +47,11 @@ struct Parties<'a> {
     b: &'a PublicKey,
 }
 
-impl Parties<'_> {
+impl<'a> Parties<'a> {
+    fn new(app: &'a AppId, a: &'a PublicKey, b: &'a PublicKey) -> Self {
+        Self { app, a, b }
+    }
+
     // fields = ct_A || Observed_Addr
     fn auth_key(&self, sa: &[u8], sb: &[u8], init: &[u8], fields: &[u8], nc: &[u8; 24]) -> Secret {
         let t = hash(&[init, fields, nc, self.app, self.a.id(), self.b.id()]);
@@ -129,29 +133,20 @@ impl<'a> Initiator<'a> {
 }
 
 impl Attempt<'_> {
-    pub fn answer(&self, challenge: Packet<'_>) -> Option<Pending> {
-        let Packet::Challenge {
-            cookie,
-            header,
-            encrypted,
-        } = challenge
-        else {
-            return None;
-        };
-        let nc = cookie.first_chunk()?;
+    pub fn answer(&self, challenge: wire::Challenge<'_>) -> Option<Pending> {
+        let nc = challenge.cookie.first_chunk()?;
         let key = challenge_key(&self.sb, &self.init);
-        let fields = open_with_nonce(&key, nc, header, encrypted)?;
+        let fields = open_with_nonce(&key, nc, challenge.header, challenge.encrypted)?;
         let (ct, observed) = fields.split_first_chunk::<1088>()?;
         let i = self.initiator;
-        let peers = Parties {
-            app: &i.app,
-            a: &i.identity.public,
-            b: i.server,
-        };
+        let peers = Parties::new(&i.app, &i.identity.public, i.server);
         let sa = Zeroizing::new(i.identity.key.decapsulate(ct.into()));
         let k = peers.auth_key(&sa, &self.sb, &self.init, &fields, nc);
         let ephemeral = DecapsulationKey512::generate();
-        let mut auth = wire::packet(AUTH, &[cookie, &ephemeral.encapsulation_key().to_bytes()]);
+        let mut auth = wire::packet(
+            AUTH,
+            &[challenge.cookie, &ephemeral.encapsulation_key().to_bytes()],
+        );
         auth.extend_from_slice(peers.client_mac(&k, &auth).as_ref());
         Some(Pending {
             auth,
@@ -179,29 +174,24 @@ pub(crate) struct Established {
 }
 
 impl Pending {
-    pub fn finish(&self, ack: Packet<'_>, addr: SocketAddr, now: Instant) -> Option<Established> {
-        let Packet::Ack {
-            header,
-            prefix,
-            ct,
-            token,
-            proof,
-        } = ack
-        else {
-            return None;
-        };
-        if prefix != &self.auth[2..18] {
+    pub fn finish(
+        &self,
+        ack: wire::Ack<'_>,
+        addr: SocketAddr,
+        now: Instant,
+    ) -> Option<Established> {
+        if ack.prefix != &self.auth[2..18] {
             return None;
         }
-        let ss_e = Zeroizing::new(self.ephemeral.decapsulate(ct.into()));
-        let keys = Keys::new(&self.k, &ss_e, &self.auth, header);
-        if !bool::from(keys.server_mac.ct_eq(proof)) {
+        let ss_e = Zeroizing::new(self.ephemeral.decapsulate(ack.ct.into()));
+        let keys = Keys::new(&self.k, &ss_e, &self.auth, ack.header);
+        if !bool::from(keys.server_mac.ct_eq(ack.proof)) {
             return None;
         }
         Some(Established {
             session: Session::new(keys.sid, self.server, addr, keys.a2b, keys.b2a, now),
             observed: self.observed,
-            token: *token,
+            token: *ack.token,
         })
     }
 }
@@ -320,42 +310,29 @@ impl Responder {
 
     pub fn challenge(
         &mut self,
-        init: Packet<'_>,
+        init: wire::Init<'_>,
         addr: SocketAddr,
         now: Instant,
     ) -> Option<Vec<u8>> {
         self.rotate(now);
-        let Packet::Init {
-            bytes,
-            hint,
-            ct,
-            encrypted_ref,
-        } = init
-        else {
-            return None;
-        };
-        if hint != &self.hint {
+        if init.hint != &self.hint {
             return None;
         }
-        let sb = Zeroizing::new(self.identity.key.decapsulate(ct.into()));
+        let sb = Zeroizing::new(self.identity.key.decapsulate(init.ct.into()));
         let (key, nonce) = reference_keys(&sb);
         let reference = Zeroizing::new(open_with_nonce(
             &key,
             nonce.first_chunk()?,
-            &bytes[..REF_AAD_LEN],
-            encrypted_ref,
+            &init.bytes[..REF_AAD_LEN],
+            init.encrypted_ref,
         )?);
         let a = self.peers.get(reference.as_slice())?.as_ref()?;
-        let peers = Parties {
-            app: &self.app,
-            a,
-            b: &self.identity.public,
-        };
+        let peers = Parties::new(&self.app, a, &self.identity.public);
         let (ct_a, sa) = a.key.encapsulate();
         let sa = Zeroizing::new(sa);
         let nc = random::<24>();
         let fields = [ct_a.as_slice(), &wire::address(addr)].concat();
-        let k = peers.auth_key(&sa, &sb, bytes, &fields, &nc);
+        let k = peers.auth_key(&sa, &sb, init.bytes, &fields, &nc);
         let outer = self.current.seal_cookie(
             &self.guard,
             &nc,
@@ -365,7 +342,7 @@ impl Responder {
         );
         let mut reply = wire::packet(CHALLENGE, &[&nc, &outer]);
         reply.extend(seal_with_nonce(
-            &challenge_key(&sb, bytes),
+            &challenge_key(&sb, init.bytes),
             &nc,
             &reply,
             &fields,
@@ -375,45 +352,32 @@ impl Responder {
 
     pub fn acknowledge(
         &mut self,
-        auth: Packet<'_>,
+        auth: wire::Auth<'_>,
         addr: SocketAddr,
         now: Instant,
     ) -> Option<&[u8]> {
         self.rotate(now);
-        let Packet::Auth {
-            bytes,
-            cookie,
-            epk,
-            proof,
-        } = auth
-        else {
-            return None;
-        };
         let aad = self.cookie_aad(addr);
         let (epoch, (reference, k)) = std::iter::once(&mut self.current)
             .chain(&mut self.previous)
             .find_map(|epoch| {
-                let state = epoch.open_cookie(&self.guard, &aad, cookie)?;
+                let state = epoch.open_cookie(&self.guard, &aad, auth.cookie)?;
                 Some((epoch, state))
             })?;
         let a = self.peers.get(&reference)?.as_ref()?;
-        let peers = Parties {
-            app: &self.app,
-            a,
-            b: &self.identity.public,
-        };
-        let header = &bytes[..bytes.len() - proof.len()];
-        if !bool::from(peers.client_mac(&k, header).ct_eq(proof)) {
+        let peers = Parties::new(&self.app, a, &self.identity.public);
+        let header = &auth.bytes[..auth.bytes.len() - auth.proof.len()];
+        if !bool::from(peers.client_mac(&k, header).ct_eq(auth.proof)) {
             return None;
         }
-        let ephemeral = EncapsulationKey512::new_from_slice(epk).ok()?;
+        let ephemeral = EncapsulationKey512::new_from_slice(auth.epk).ok()?;
 
         // Authenticate before consulting the reply cache or charging a quota.
-        let slot = match epoch.replies.entry(*cookie) {
+        let slot = match epoch.replies.entry(*auth.cookie) {
             Entry::Occupied(entry) => {
                 let cached = entry.into_mut();
                 let session = self.sessions.get(&cached.sid)?;
-                return (bytes == cached.auth && !session.expired(now)).then_some(&cached.ack);
+                return (auth.bytes == cached.auth && !session.expired(now)).then_some(&cached.ack);
             }
             Entry::Vacant(slot) => slot,
         };
@@ -430,8 +394,8 @@ impl Responder {
         let (ct_e, ss_e) = ephemeral.encapsulate();
         let ss_e = Zeroizing::new(ss_e);
         let token = random::<16>();
-        let mut ack = wire::packet(ACK, &[&cookie[..16], &ct_e, &token]);
-        let keys = Keys::new(&k, &ss_e, bytes, &ack);
+        let mut ack = wire::packet(ACK, &[&auth.cookie[..16], &ct_e, &token]);
+        let keys = Keys::new(&k, &ss_e, auth.bytes, &ack);
         drop(ss_e);
         ack.extend_from_slice(keys.server_mac.as_ref());
         let sid = keys.sid;
@@ -443,7 +407,7 @@ impl Responder {
         entry.insert(session);
         let cached = slot.insert(CachedReply {
             sid,
-            auth: bytes.to_vec(),
+            auth: auth.bytes.to_vec(),
             ack,
         });
         Some(&cached.ack)
@@ -461,6 +425,7 @@ impl Responder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::{auth_packet, challenge_packet, init_packet};
 
     #[test]
     fn authenticated_ephemeral_key_must_be_valid_and_cannot_change_on_retry() {
@@ -472,10 +437,8 @@ mod tests {
         let app = *b"com.acme.echo/v1";
         let mut b = Responder::new(b, app, [a.public_key().clone()], now);
         let attempt = Initiator::new(&a, &pin, app).start();
-        let challenge = b
-            .challenge(Packet::parse(&attempt.init).unwrap(), addr, now)
-            .unwrap();
-        let first = attempt.answer(Packet::parse(&challenge).unwrap()).unwrap();
+        let challenge = b.challenge(init_packet(&attempt.init), addr, now).unwrap();
+        let first = attempt.answer(challenge_packet(&challenge)).unwrap();
         let mut invalid = first.auth[..906].to_vec();
         // A noncanonical first coefficient must fail even with a valid MAC.
         invalid[106..108].fill(0xff);
@@ -485,18 +448,15 @@ mod tests {
             app: &app,
         };
         invalid.extend_from_slice(peers.client_mac(&first.k, &invalid).as_ref());
-        assert!(
-            b.acknowledge(Packet::parse(&invalid).unwrap(), addr, now)
-                .is_none()
-        );
+        assert!(b.acknowledge(auth_packet(&invalid), addr, now).is_none());
         assert_eq!(b.state_counts(), (0, 0, 0));
 
-        let auth = || Packet::parse(&first.auth).unwrap();
+        let auth = || auth_packet(&first.auth);
         let ack = b.acknowledge(auth(), addr, now).unwrap().to_vec();
-        let conflict = attempt.answer(Packet::parse(&challenge).unwrap()).unwrap();
+        let conflict = attempt.answer(challenge_packet(&challenge)).unwrap();
         assert_ne!(&first.auth[106..906], &conflict.auth[106..906]);
         assert!(
-            b.acknowledge(Packet::parse(&conflict.auth).unwrap(), addr, now)
+            b.acknowledge(auth_packet(&conflict.auth), addr, now)
                 .is_none()
         );
         assert_eq!(b.acknowledge(auth(), addr, now).unwrap(), ack);
@@ -514,10 +474,8 @@ mod tests {
         let app = *b"com.acme.echo/v1";
         let mut b = Responder::new(b, app, [a.public_key().clone()], now);
         let attempt = Initiator::new(&a, &pin, app).start();
-        let challenge = b
-            .challenge(Packet::parse(&attempt.init).unwrap(), addr, now)
-            .unwrap();
-        let original = attempt.answer(Packet::parse(&challenge).unwrap()).unwrap();
+        let challenge = b.challenge(init_packet(&attempt.init), addr, now).unwrap();
+        let original = attempt.answer(challenge_packet(&challenge)).unwrap();
         let nc = original.auth[2..26].try_into().unwrap();
         let aad = [app.as_slice(), pin.id(), &wire::address(addr)].concat();
         let inner = open_with_nonce(&b.current.key, nc, &aad, &original.auth[26..106]).unwrap();
@@ -539,19 +497,12 @@ mod tests {
             };
             let proof = peers.client_mac(&original.k, &auth);
             auth.extend_from_slice(proof.as_ref());
-            assert!(
-                b.acknowledge(Packet::parse(&auth).unwrap(), src, when)
-                    .is_none()
-            );
+            assert!(b.acknowledge(auth_packet(&auth), src, when).is_none());
         }
         assert_eq!(b.state_counts(), (0, 0, 0));
         assert!(
-            b.acknowledge(
-                Packet::parse(&original.auth).unwrap(),
-                addr,
-                now + COOKIE_EPOCH
-            )
-            .is_some()
+            b.acknowledge(auth_packet(&original.auth), addr, now + COOKIE_EPOCH)
+                .is_some()
         );
     }
 }

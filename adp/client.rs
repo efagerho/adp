@@ -154,7 +154,7 @@ async fn negotiate(
                 break;
             };
             let challenge = &buf[..size?];
-            let Some(packet @ Packet::Challenge { .. }) = Packet::parse(challenge) else {
+            let Some(Packet::Challenge(packet)) = Packet::parse(challenge) else {
                 continue;
             };
             if Instant::now() >= auth_deadline {
@@ -198,7 +198,7 @@ async fn confirm(
             }
             if bytes == challenge {
                 socket.send(&pending.auth).await?;
-            } else if let Some(ack @ Packet::Ack { .. }) = Packet::parse(bytes)
+            } else if let Some(Packet::Ack(ack)) = Packet::parse(bytes)
                 && let Some(established) = pending.finish(ack, remote, Instant::now())
             {
                 return Ok(Some(established));

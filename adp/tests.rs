@@ -25,10 +25,30 @@ fn addr(port: u16) -> SocketAddr {
     SocketAddr::from(([127, 0, 0, 1], port))
 }
 
-fn parse(packet: &[u8]) -> Packet<'_> {
-    Packet::parse(packet).unwrap()
+pub(crate) fn init_packet(bytes: &[u8]) -> wire::Init<'_> {
+    let Packet::Init(packet) = Packet::parse(bytes).unwrap() else {
+        panic!()
+    };
+    packet
 }
-
+pub(crate) fn challenge_packet(bytes: &[u8]) -> wire::Challenge<'_> {
+    let Packet::Challenge(packet) = Packet::parse(bytes).unwrap() else {
+        panic!()
+    };
+    packet
+}
+pub(crate) fn auth_packet(bytes: &[u8]) -> wire::Auth<'_> {
+    let Packet::Auth(packet) = Packet::parse(bytes).unwrap() else {
+        panic!()
+    };
+    packet
+}
+pub(crate) fn ack_packet(bytes: &[u8]) -> wire::Ack<'_> {
+    let Packet::Ack(packet) = Packet::parse(bytes).unwrap() else {
+        panic!()
+    };
+    packet
+}
 fn keys() -> (Identity, PublicKey) {
     (
         Identity::from_seed(&[4; 64]),
@@ -67,53 +87,66 @@ fn no_state_until_both_checks_pass() {
     assert!(Packet::parse(&flip(&attempt.init, 1122)).is_none());
     for off in [2, 18, 34, 1200, 1231] {
         assert!(
-            b.challenge(parse(&flip(&attempt.init, off)), src, now)
+            b.challenge(init_packet(&flip(&attempt.init, off)), src, now)
                 .is_none()
         );
     }
     let wrong_target = Initiator::new(&a, a.public_key(), APP).start();
-    assert!(b.challenge(parse(&wrong_target.init), src, now).is_none());
+    assert!(
+        b.challenge(init_packet(&wrong_target.init), src, now)
+            .is_none()
+    );
     let wrong = Initiator::new(&a, &pin, [1; 16]).start();
-    assert!(b.challenge(parse(&wrong.init), src, now).is_none());
-    let challenge = b.challenge(parse(&attempt.init), src, now).unwrap();
+    assert!(b.challenge(init_packet(&wrong.init), src, now).is_none());
+    let challenge = b.challenge(init_packet(&attempt.init), src, now).unwrap();
     check_length(&challenge, 1228);
-    assert!(i.start().answer(parse(&challenge)).is_none());
+    assert!(i.start().answer(challenge_packet(&challenge)).is_none());
     for off in [2, 26, 105, 106, 1194, 1227] {
-        assert!(attempt.answer(parse(&flip(&challenge, off))).is_none());
+        assert!(
+            attempt
+                .answer(challenge_packet(&flip(&challenge, off)))
+                .is_none()
+        );
     }
-    let pending = attempt.answer(parse(&challenge)).unwrap();
+    let pending = attempt.answer(challenge_packet(&challenge)).unwrap();
     check_length(&pending.auth, 938);
     assert_eq!(&pending.auth[2..106], &challenge[2..106]);
     for off in [2, 26, 105, 106, 905, 906, 937] {
         assert!(
-            b.acknowledge(parse(&flip(&pending.auth, off)), src, now)
+            b.acknowledge(auth_packet(&flip(&pending.auth, off)), src, now)
                 .is_none()
         );
     }
     for other in [addr(2222), "127.0.0.2:1111".parse().unwrap()] {
-        assert!(b.acknowledge(parse(&pending.auth), other, now).is_none());
+        assert!(
+            b.acknowledge(auth_packet(&pending.auth), other, now)
+                .is_none()
+        );
     }
     assert_eq!(b.state_counts(), (0, 0, 0));
     let ack = b
-        .acknowledge(parse(&pending.auth), src, now)
+        .acknowledge(auth_packet(&pending.auth), src, now)
         .unwrap()
         .to_vec();
     check_length(&ack, 834);
     assert_eq!(&ack[2..18], &pending.auth[2..18]);
     assert_eq!(b.state_counts(), (1, 0, 1));
-    assert_eq!(ack, b.acknowledge(parse(&pending.auth), src, now).unwrap());
+    assert_eq!(
+        ack,
+        b.acknowledge(auth_packet(&pending.auth), src, now).unwrap()
+    );
     assert!(
-        b.acknowledge(parse(&flip(&pending.auth, 137)), src, now)
+        b.acknowledge(auth_packet(&flip(&pending.auth, 137)), src, now)
             .is_none()
     );
     for off in [2, 17, 18, 785, 786, 801, 802, 833] {
         assert!(
             pending
-                .finish(parse(&flip(&ack, off)), addr(9000), now)
+                .finish(ack_packet(&flip(&ack, off)), addr(9000), now)
                 .is_none()
         );
     }
-    let established = pending.finish(parse(&ack), addr(9000), now).unwrap();
+    let established = pending.finish(ack_packet(&ack), addr(9000), now).unwrap();
     assert_eq!(established.observed, src);
     let client = established.session;
     let sid = client.id();
@@ -128,7 +161,10 @@ fn no_state_until_both_checks_pass() {
     assert!(!session.confirmed());
     assert!(matches!(receive(session,src,&first,now),Some(Incoming::Data(p)) if p == [7;1174]));
     assert_eq!(b.state_counts(), (0, 1, 1));
-    assert_eq!(ack, b.acknowledge(parse(&pending.auth), src, now).unwrap());
+    assert_eq!(
+        ack,
+        b.acknowledge(auth_packet(&pending.auth), src, now).unwrap()
+    );
     let session = b.sessions.get_mut(&sid).unwrap();
     assert_eq!(session.peer_id(), a.public_key().id());
     let data = client.data(b"payload");
@@ -141,7 +177,10 @@ fn no_state_until_both_checks_pass() {
         assert!(matches!(receive(session,src,&data,now),Some(Incoming::Data(p)) if p==b"payload"));
     }
     b.sessions.remove(&sid);
-    assert!(b.acknowledge(parse(&pending.auth), src, now).is_none());
+    assert!(
+        b.acknowledge(auth_packet(&pending.auth), src, now)
+            .is_none()
+    );
 }
 
 #[test]
@@ -155,14 +194,14 @@ fn claiming_another_validators_key_cannot_charge_their_quota() {
     let src = addr(1234);
     let mut b = server([victim.public_key().clone()], now);
     let attempt = Initiator::new(&impostor, &pin, APP).start();
-    let reply = b.challenge(parse(&attempt.init), src, now).unwrap();
-    let bad = attempt.answer(parse(&reply)).unwrap();
-    assert!(b.acknowledge(parse(&bad.auth), src, now).is_none());
+    let reply = b.challenge(init_packet(&attempt.init), src, now).unwrap();
+    let bad = attempt.answer(challenge_packet(&reply)).unwrap();
+    assert!(b.acknowledge(auth_packet(&bad.auth), src, now).is_none());
     assert_eq!(b.state_counts(), (0, 0, 0));
     for peers in [vec![], vec![victim.public_key().clone(); 2]] {
         assert!(
             server(peers, now)
-                .challenge(parse(&attempt.init), src, now)
+                .challenge(init_packet(&attempt.init), src, now)
                 .is_none()
         );
     }
@@ -178,13 +217,13 @@ fn authentication_is_per_identity_across_addresses() {
         let src = SocketAddr::new(std::net::Ipv6Addr::from(u128::from(port)).into(), 1234);
         let id = if port == 10 { &other } else { &a };
         let attempt = Initiator::new(id, &pin, APP).start();
-        let reply = b.challenge(parse(&attempt.init), src, now).unwrap();
-        let pending = attempt.answer(parse(&reply)).unwrap();
-        let ack = b.acknowledge(parse(&pending.auth), src, now);
+        let reply = b.challenge(init_packet(&attempt.init), src, now).unwrap();
+        let pending = attempt.answer(challenge_packet(&reply)).unwrap();
+        let ack = b.acknowledge(auth_packet(&pending.auth), src, now);
         assert_eq!(ack.is_some(), port != 9);
         if port == 1 {
             let ready = pending
-                .finish(parse(ack.unwrap()), addr(9000), now)
+                .finish(ack_packet(ack.unwrap()), addr(9000), now)
                 .unwrap();
             let pong = ready.session.pong(&ready.token);
             let session = b.sessions.get_mut(&ready.session.id()).unwrap();
@@ -204,18 +243,24 @@ fn cookie_rotation_and_pending_expiry() {
     let mut b = server([a.public_key().clone()], now);
     let attempt = Initiator::new(&a, &pin, APP).start();
     let challenge = b
-        .challenge(parse(&attempt.init), src, now + Duration::from_millis(4999))
+        .challenge(
+            init_packet(&attempt.init),
+            src,
+            now + Duration::from_millis(4999),
+        )
         .unwrap();
-    let pending = attempt.answer(parse(&challenge)).unwrap();
+    let pending = attempt.answer(challenge_packet(&challenge)).unwrap();
     let ack = b
-        .acknowledge(parse(&pending.auth), src, later(9))
+        .acknowledge(auth_packet(&pending.auth), src, later(9))
         .unwrap()
         .to_vec();
     assert!(
-        b.acknowledge(parse(&pending.auth), src, later(10))
+        b.acknowledge(auth_packet(&pending.auth), src, later(10))
             .is_none()
     );
-    let established = pending.finish(parse(&ack), addr(9000), later(9)).unwrap();
+    let established = pending
+        .finish(ack_packet(&ack), addr(9000), later(9))
+        .unwrap();
     let first = established.session.data(&[]);
     let session = b.sessions.get_mut(&established.session.id()).unwrap();
     assert!(matches!(session.tick(later(23)), Timer::Wait));
@@ -384,7 +429,7 @@ async fn client_retries_missing_flights() {
         assert_ne!(&buf[34..size], &first[34..]);
         let nonce = buf[18..34].to_vec();
         let challenge = responder
-            .challenge(Packet::parse(&buf[..size]).unwrap(), from, Instant::now())
+            .challenge(init_packet(&buf[..size]), from, Instant::now())
             .unwrap();
         let challenge_sent = Instant::now();
         socket.send(&flip(&challenge, 1227)).await.unwrap();
@@ -392,7 +437,7 @@ async fn client_retries_missing_flights() {
         let size = socket.recv(&mut buf).await.unwrap();
         let auth = buf[..size].to_vec();
         let old_ack = responder
-            .acknowledge(Packet::parse(&auth).unwrap(), from, Instant::now())
+            .acknowledge(auth_packet(&auth), from, Instant::now())
             .unwrap()
             .to_vec();
         assert_eq!(responder.state_counts(), (1, 0, 1));
@@ -408,14 +453,13 @@ async fn client_retries_missing_flights() {
 
         // The AUTH window has closed. Start a fresh exchange.
         let size = socket.recv(&mut buf).await.unwrap();
-        let init = Packet::parse(&buf[..size]).unwrap();
-        assert!(matches!(init, Packet::Init { .. }));
+        let init = init_packet(&buf[..size]);
         assert_ne!(&buf[18..34], nonce);
         let challenge = responder.challenge(init, from, Instant::now()).unwrap();
         socket.send(&challenge).await.unwrap();
         let size = socket.recv(&mut buf).await.unwrap();
         let ack = responder
-            .acknowledge(Packet::parse(&buf[..size]).unwrap(), from, Instant::now())
+            .acknowledge(auth_packet(&buf[..size]), from, Instant::now())
             .unwrap();
         socket.send(&old_ack).await.unwrap();
         socket.send(ack).await.unwrap();
@@ -483,7 +527,7 @@ fn initiator_matches_wire_equations() {
         &challenge,
         &plain,
     ));
-    let pending = attempt.answer(parse(&challenge)).unwrap();
+    let pending = attempt.answer(challenge_packet(&challenge)).unwrap();
     assert_eq!(
         &pending.auth[906..],
         mac(
@@ -508,7 +552,7 @@ fn initiator_matches_wire_equations() {
     let tag = mac(master.as_ref(), b"server", &[&t_final, sid]);
     ack.extend_from_slice(tag.as_ref());
     let ready = pending
-        .finish(parse(&ack), addr(5050), Instant::now())
+        .finish(ack_packet(&ack), addr(5050), Instant::now())
         .unwrap();
     assert_eq!(ready.token, token);
     assert_eq!(ready.session.id(), sid);
@@ -554,10 +598,10 @@ async fn server_hides_pending_sessions_and_delivers_the_confirming_datagram() {
         socket.connect(addr).await.unwrap();
         let attempt = Initiator::new(&client, &pin, APP).start();
         let challenge = exchange(&socket, &mut server, &attempt.init).await;
-        let pending = attempt.answer(parse(&challenge)).unwrap();
+        let pending = attempt.answer(challenge_packet(&challenge)).unwrap();
         let ack = exchange(&socket, &mut server, &pending.auth).await;
         let established = pending
-            .finish(Packet::parse(&ack).unwrap(), addr, Instant::now())
+            .finish(ack_packet(&ack), addr, Instant::now())
             .unwrap();
         let sid = established.session.id();
         assert!(server.session(&sid).is_none());

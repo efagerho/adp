@@ -75,12 +75,12 @@ impl Server {
                 continue;
             };
             match packet {
-                Packet::Init { .. } => {
+                Packet::Init(packet) => {
                     if let Some(reply) = self.responder.challenge(packet, from, now) {
                         let _ = self.socket.send_to(&reply, from).await;
                     }
                 }
-                Packet::Auth { .. } => {
+                Packet::Auth(packet) => {
                     if let Some(ack) = self.responder.acknowledge(packet, from, now) {
                         let _ = self.socket.send_to(ack, from).await;
                     }

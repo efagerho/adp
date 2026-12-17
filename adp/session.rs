@@ -90,13 +90,10 @@ impl Session {
     }
 
     pub(crate) fn confirmed(&self) -> bool {
-        !matches!(
-            self.probe,
-            Some(Probe {
-                round: Round::Confirmation,
-                ..
-            })
-        )
+        !self
+            .probe
+            .as_ref()
+            .is_some_and(|p| matches!(p.round, Round::Confirmation))
     }
 
     fn record(&self, kind: u8, plaintext: &[u8]) -> Vec<u8> {
@@ -134,33 +131,21 @@ impl Session {
             return None;
         }
         let plaintext = open(&self.rx, record.header, record.sealed)?;
-        if let Some(Probe {
-            round: Round::Confirmation,
-            token,
-            ..
-        }) = &self.probe
-        {
-            let delivery = match record.kind {
-                DATA => Some(Incoming::Data(plaintext)),
-                PONG if plaintext == *token => None,
-                _ => return None,
-            };
-            self.probe = None;
-            self.next_ping = now + PERIOD;
-            return delivery;
-        }
-        match record.kind {
+        let pending = !self.confirmed();
+        let delivery = match record.kind {
             DATA => Some(Incoming::Data(plaintext)),
-            PING => Some(Incoming::Reply(self.record(PONG, &plaintext))),
-            PONG => {
-                if now < self.next_ping && self.probe.as_ref().is_some_and(|p| plaintext == p.token)
-                {
-                    self.probe = None;
-                }
-                None
-            }
-            _ => unreachable!("record types checked by parser"),
+            PING if !pending => Some(Incoming::Reply(self.record(PONG, &plaintext))),
+            PONG if now < self.next_ping && plaintext == self.probe.as_ref()?.token => None,
+            _ => return None,
+        };
+        if pending {
+            self.next_ping = now + PERIOD;
         }
+        // Only a matching PONG can clear a regular probe.
+        if pending || record.kind == PONG {
+            self.probe = None;
+        }
+        delivery
     }
 
     fn start_probe(&mut self, now: Instant) -> Vec<u8> {
