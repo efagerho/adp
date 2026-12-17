@@ -1,6 +1,6 @@
 use crate::{
-    crypto::{Identity, PublicKey, random},
-    handshake::{COOKIE_EPOCH, Initiator, Pending},
+    crypto::{Identity, PublicKey},
+    handshake::{COOKIE_EPOCH, Established, Initiator, Pending},
     session::{Incoming, Session, Timer},
     wire::{AppId, Packet, SessionId},
 };
@@ -39,11 +39,34 @@ fn closed() -> io::Error {
 }
 
 impl Client {
+    /// Establish an idle session and confirm it with a PONG.
     pub async fn connect(
         remote: SocketAddr,
         identity: &Identity,
         server: &PublicKey,
         app: AppId,
+    ) -> io::Result<Self> {
+        Self::open(remote, identity, server, app, None).await
+    }
+
+    /// Use the first application datagram as the fifth flight. It is sent once.
+    pub async fn connect_with_data(
+        remote: SocketAddr,
+        identity: &Identity,
+        server: &PublicKey,
+        app: AppId,
+        data: &[u8],
+    ) -> io::Result<Self> {
+        crate::wire::check_payload(data)?;
+        Self::open(remote, identity, server, app, Some(data)).await
+    }
+
+    async fn open(
+        remote: SocketAddr,
+        identity: &Identity,
+        server: &PublicKey,
+        app: AppId,
+        first: Option<&[u8]>,
     ) -> io::Result<Self> {
         let local = if remote.is_ipv4() {
             Ipv4Addr::UNSPECIFIED.into()
@@ -51,20 +74,22 @@ impl Client {
             Ipv6Addr::UNSPECIFIED.into()
         };
         let socket = UdpSocket::bind(SocketAddr::new(local, 0)).await?;
-        // The connected UDP socket filters all four flights and records by source.
+        // The connected UDP socket filters handshake packets and records by source.
         socket.connect(remote).await?;
         let mut buf = vec![0; 65535];
-        let initiator = Initiator {
-            identity,
-            server,
-            app,
+        let initiator = Initiator::new(identity, server, app);
+        let Established {
+            session,
+            observed,
+            token,
+        } = time::timeout(SETUP, negotiate(&socket, &initiator, remote, &mut buf))
+            .await
+            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "ADP handshake timed out"))??;
+        let confirmation = match first {
+            Some(data) => session.data(data),
+            None => session.pong(&token),
         };
-        let (session, observed) =
-            time::timeout(SETUP, negotiate(&socket, &initiator, remote, &mut buf))
-                .await
-                .map_err(|_| {
-                    io::Error::new(io::ErrorKind::TimedOut, "ADP handshake timed out")
-                })??;
+        socket.send(&confirmation).await?;
         let sid = session.id();
         let (outgoing, requests) = mpsc::channel(16);
         let (delivery, incoming) = mpsc::channel(64);
@@ -116,14 +141,14 @@ async fn negotiate(
     initiator: &Initiator<'_>,
     remote: SocketAddr,
     buf: &mut [u8],
-) -> io::Result<(Session, SocketAddr)> {
+) -> io::Result<Established> {
     let mut wait = INITIAL_RETRY;
     loop {
-        let nonce = random();
+        let attempt = initiator.start();
         // The cookie can be as old as the time elapsed since this INIT.
         let auth_deadline = Instant::now() + COOKIE_EPOCH;
-        socket.send(&initiator.init(&nonce)).await?;
-        let expires = Instant::now() + wait;
+        socket.send(&attempt.init).await?;
+        let expires = auth_deadline.min(Instant::now() + wait);
         while Instant::now() < expires {
             let Ok(size) = time::timeout_at(expires, socket.recv(buf)).await else {
                 break;
@@ -137,21 +162,18 @@ async fn negotiate(
             else {
                 continue;
             };
-            if echoed != &nonce {
+            if echoed != &attempt.nonce {
                 continue;
             }
             if Instant::now() >= auth_deadline {
                 break;
             }
-            let pending = initiator.answer(&nonce, cookie, ct);
+            let pending = attempt.answer(cookie, ct);
             let challenge = challenge.to_vec();
-            if let Some(observed) =
-                confirm(socket, &pending, &challenge, auth_deadline, buf).await?
+            if let Some(established) =
+                confirm(socket, &pending, remote, &challenge, auth_deadline, buf).await?
             {
-                return Ok((
-                    pending.finish(initiator.server.id, remote, Instant::now()),
-                    observed,
-                ));
+                return Ok(established);
             }
             break;
         }
@@ -161,11 +183,12 @@ async fn negotiate(
 
 async fn confirm(
     socket: &UdpSocket,
-    pending: &Pending,
+    pending: &Pending<'_>,
+    remote: SocketAddr,
     challenge: &[u8],
     deadline: Instant,
     buf: &mut [u8],
-) -> io::Result<Option<SocketAddr>> {
+) -> io::Result<Option<Established>> {
     let mut wait = INITIAL_RETRY;
     while Instant::now() < deadline {
         socket.send(&pending.auth).await?;
@@ -180,14 +203,10 @@ async fn confirm(
             }
             if bytes == challenge {
                 socket.send(&pending.auth).await?;
-            } else if let Some(Packet::Ack {
-                prefix,
-                observed,
-                mac,
-            }) = Packet::parse(bytes)
-                && pending.verifies(prefix, observed, mac)
+            } else if let Some(ack @ Packet::Ack { .. }) = Packet::parse(bytes)
+                && let Some(established) = pending.finish(ack, remote, Instant::now())
             {
-                return Ok(Some(crate::wire::decode_address(observed)));
+                return Ok(Some(established));
             }
         }
         wait *= 2;

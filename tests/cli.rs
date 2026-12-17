@@ -41,7 +41,7 @@ fn cli_round_trips_binary_and_empty_stdin() {
         fs::write(demo.dir.join(format!("{role}.pub")), key.stdout).unwrap();
     }
     let mut server = cmd()
-        .args(["server", "127.0.0.1:0", "server.seed"])
+        .args(["server", "127.0.0.1:0", "server.seed", "client.pub"])
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();

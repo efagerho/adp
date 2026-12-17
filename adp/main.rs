@@ -12,7 +12,7 @@ use zeroize::Zeroizing;
 const ECHO: AppId = *b"com.acme.echo/v1";
 const USAGE: &str = "usage:
   adp keygen <private.seed>
-  adp server <bind-ip:port> <server.seed>
+  adp server <bind-ip:port> <server.seed> <client.pub>...
   adp client <server-ip:port> <client.seed> <server.pub>";
 
 fn keygen(path: &str) -> Result<(), Box<dyn Error>> {
@@ -43,13 +43,23 @@ fn identity(path: &str) -> io::Result<Identity> {
     )?))
 }
 
+fn public_key(path: &str) -> Result<PublicKey, Box<dyn Error>> {
+    Ok(PublicKey::from_bytes(
+        &STANDARD.decode(fs::read_to_string(path)?.trim())?,
+    )?)
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.as_slice() {
         [cmd, seed] if cmd == "keygen" => keygen(seed)?,
-        [cmd, addr, seed] if cmd == "server" => {
-            let mut server = Server::bind(addr.parse()?, identity(seed)?, ECHO).await?;
+        [cmd, addr, seed, peers @ ..] if cmd == "server" && !peers.is_empty() => {
+            let peers = peers
+                .iter()
+                .map(|path| public_key(path))
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut server = Server::bind(addr.parse()?, identity(seed)?, ECHO, peers).await?;
             eprintln!("ADP echo server listening on {}", server.local_addr()?);
             loop {
                 let (sid, payload) = server.recv().await?;
@@ -59,12 +69,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
             }
         }
         [cmd, addr, seed, pin] if cmd == "client" => {
-            let server = PublicKey::from_bytes(&STANDARD.decode(fs::read_to_string(pin)?.trim())?)?;
+            let server = public_key(pin)?;
             let mut payload = Vec::new();
             io::stdin().lock().take(65536).read_to_end(&mut payload)?;
             let mut client =
-                Client::connect(addr.parse()?, &identity(seed)?, &server, ECHO).await?;
-            client.send(&payload).await?;
+                Client::connect_with_data(addr.parse()?, &identity(seed)?, &server, ECHO, &payload)
+                    .await?;
             let echo = tokio::time::timeout(Duration::from_secs(5), client.recv())
                 .await
                 .map_err(|_| {

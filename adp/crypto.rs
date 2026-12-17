@@ -14,6 +14,7 @@ pub struct Identity {
     pub(crate) public: PublicKey,
 }
 
+#[derive(Clone)]
 pub struct PublicKey {
     pub(crate) key: EncapsulationKey768,
     pub(crate) id: [u8; 32],
@@ -42,10 +43,7 @@ impl PublicKey {
     }
 
     fn from_key(key: EncapsulationKey768) -> Self {
-        let mut hash = Sha3::v256();
-        hash.update(&key.to_bytes());
-        let mut id = [0; 32];
-        hash.finalize(&mut id);
+        let id = hash(&[&key.to_bytes()]);
         Self { key, id }
     }
 
@@ -56,12 +54,26 @@ impl PublicKey {
     pub fn id(&self) -> &[u8; 32] {
         &self.id
     }
+
+    pub fn identity_ref(&self) -> &[u8; 16] {
+        self.id.first_chunk().unwrap()
+    }
 }
 
 pub(crate) fn random<const N: usize>() -> [u8; N] {
     let mut value = [0; N];
     getrandom::fill(&mut value).expect("operating system randomness unavailable");
     value
+}
+
+pub(crate) fn hash(fields: &[&[u8]]) -> [u8; 32] {
+    let mut h = Sha3::v256();
+    for field in fields {
+        h.update(field);
+    }
+    let mut out = [0; 32];
+    h.finalize(&mut out);
+    out
 }
 
 pub(crate) fn mac(key: &[u8], purpose: &[u8], fields: &[&[u8]]) -> Secret {
@@ -77,16 +89,28 @@ pub(crate) fn mac(key: &[u8], purpose: &[u8], fields: &[&[u8]]) -> Secret {
 
 /// Wire encoding shared by cookies and session records: nonce || ciphertext || tag.
 pub(crate) fn seal(key: &Secret, aad: &[u8], msg: &[u8]) -> Vec<u8> {
-    let cipher = XChaCha20Poly1305::new((&**key).into());
-    let nonce = random::<24>();
-    let encrypted = cipher
-        .encrypt((&nonce).into(), Payload { msg, aad })
-        .expect("UDP payload fits AEAD");
+    let nonce = random();
+    let encrypted = seal_with_nonce(key, &nonce, aad, msg);
     [nonce.as_slice(), &encrypted].concat()
 }
 
 pub(crate) fn open(key: &Secret, aad: &[u8], sealed: &[u8]) -> Option<Vec<u8>> {
     let (nonce, msg) = sealed.split_first_chunk::<24>()?;
+    open_with_nonce(key, nonce, aad, msg)
+}
+
+pub(crate) fn seal_with_nonce(key: &Secret, nonce: &[u8; 24], aad: &[u8], msg: &[u8]) -> Vec<u8> {
+    XChaCha20Poly1305::new((&**key).into())
+        .encrypt(nonce.into(), Payload { msg, aad })
+        .expect("UDP payload fits AEAD")
+}
+
+pub(crate) fn open_with_nonce(
+    key: &Secret,
+    nonce: &[u8; 24],
+    aad: &[u8],
+    msg: &[u8],
+) -> Option<Vec<u8>> {
     XChaCha20Poly1305::new((&**key).into())
         .decrypt(nonce.into(), Payload { msg, aad })
         .ok()

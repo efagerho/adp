@@ -23,6 +23,8 @@ pub type AppId = [u8; 16];
 pub type SessionId = [u8; 16];
 pub(crate) type Cookie = [u8; 104];
 pub(crate) type Ciphertext = [u8; 1088];
+pub(crate) const REF_AAD_LEN: usize = 2 + 104 + 1088;
+pub(crate) const ACK_AAD_LEN: usize = 2 + 16;
 
 pub(crate) const VERSION: u8 = 1;
 pub(crate) const INIT: u8 = 1;
@@ -55,10 +57,10 @@ pub(crate) fn packet(kind: u8, fields: &[&[u8]]) -> Vec<u8> {
 
 pub(crate) enum Packet<'a> {
     Init {
-        app: &'a AppId,
-        hint: &'a [u8; 14],
+        bytes: &'a [u8],
+        hint: &'a [u8; 16],
         nonce: &'a [u8; 16],
-        pk: &'a [u8; 1184],
+        epk: &'a [u8; 1184],
     },
     Challenge {
         nonce: &'a [u8; 16],
@@ -66,14 +68,15 @@ pub(crate) enum Packet<'a> {
         ct: &'a Ciphertext,
     },
     Auth {
+        bytes: &'a [u8],
         cookie: &'a Cookie,
         ct: &'a Ciphertext,
-        mac: &'a [u8; 32],
+        encrypted_ref: &'a [u8; 32],
     },
     Ack {
         prefix: &'a [u8; 16],
-        observed: &'a [u8; 18],
-        mac: &'a [u8; 32],
+        header: &'a [u8],
+        ciphertext: &'a [u8],
     },
     Record(Record<'a>),
 }
@@ -97,11 +100,11 @@ impl<'a> Packet<'a> {
             return None;
         };
         Some(match (kind, bytes.len()) {
-            (INIT, 1232) => Self::Init {
-                app: take(&mut body)?,
+            (INIT, 1218) => Self::Init {
+                bytes,
                 hint: take(&mut body)?,
                 nonce: take(&mut body)?,
-                pk: take(&mut body)?,
+                epk: take(&mut body)?,
             },
             (CHALLENGE, 1210) => Self::Challenge {
                 nonce: take(&mut body)?,
@@ -109,14 +112,15 @@ impl<'a> Packet<'a> {
                 ct: take(&mut body)?,
             },
             (AUTH, 1226) => Self::Auth {
+                bytes,
                 cookie: take(&mut body)?,
                 ct: take(&mut body)?,
-                mac: take(&mut body)?,
+                encrypted_ref: take(&mut body)?,
             },
-            (ACK, 68) => Self::Ack {
+            (ACK, 1212) => Self::Ack {
                 prefix: take(&mut body)?,
-                observed: take(&mut body)?,
-                mac: take(&mut body)?,
+                header: &bytes[..ACK_AAD_LEN + 24],
+                ciphertext: &bytes[ACK_AAD_LEN + 24..],
             },
             (DATA, 58..) | (PING | PONG, 74) => Self::Record(Record {
                 kind,

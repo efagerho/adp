@@ -8,7 +8,7 @@ use tokio::time::Instant;
 const PERIOD: Duration = Duration::from_secs(30);
 const RETRY: Duration = Duration::from_secs(15);
 
-/// One authenticated peer on one verified UDP endpoint.
+/// One peer on a verified UDP endpoint. The server exposes only confirmed sessions.
 pub struct Session {
     id: SessionId,
     peer_id: [u8; 32],
@@ -22,7 +22,13 @@ pub struct Session {
 struct Probe {
     token: [u8; 16],
     retry_at: Option<Instant>,
-    retire_on_timeout: bool,
+    round: Round,
+}
+
+enum Round {
+    Confirmation,
+    Regular,
+    AfterMiss,
 }
 
 pub(crate) enum Incoming {
@@ -43,7 +49,7 @@ impl Session {
         peer: SocketAddr,
         tx: Secret,
         rx: Secret,
-        first_ping: Instant,
+        now: Instant,
     ) -> Self {
         Self {
             id,
@@ -51,7 +57,7 @@ impl Session {
             peer,
             tx,
             rx,
-            next_ping: first_ping,
+            next_ping: now + PERIOD,
             probe: None,
         }
     }
@@ -67,7 +73,30 @@ impl Session {
     }
 
     pub(crate) fn data(&self, bytes: &[u8]) -> Vec<u8> {
+        debug_assert!(self.confirmed());
         self.record(DATA, bytes)
+    }
+
+    pub(crate) fn pong(&self, token: &[u8; 16]) -> Vec<u8> {
+        self.record(PONG, token)
+    }
+
+    pub(crate) fn await_confirmation(&mut self, token: [u8; 16]) {
+        self.probe = Some(Probe {
+            token,
+            retry_at: Some(self.next_ping - RETRY),
+            round: Round::Confirmation,
+        });
+    }
+
+    pub(crate) fn confirmed(&self) -> bool {
+        !matches!(
+            self.probe,
+            Some(Probe {
+                round: Round::Confirmation,
+                ..
+            })
+        )
     }
 
     fn record(&self, kind: u8, plaintext: &[u8]) -> Vec<u8> {
@@ -78,7 +107,11 @@ impl Session {
     }
 
     pub(crate) fn expired(&self, now: Instant) -> bool {
-        now >= self.next_ping && self.probe.as_ref().is_some_and(|p| p.retire_on_timeout)
+        now >= self.next_ping
+            && self
+                .probe
+                .as_ref()
+                .is_some_and(|p| !matches!(p.round, Round::Regular))
     }
 
     pub(crate) fn deadline(&self) -> Instant {
@@ -101,6 +134,21 @@ impl Session {
             return None;
         }
         let plaintext = open(&self.rx, record.header, record.sealed)?;
+        if let Some(Probe {
+            round: Round::Confirmation,
+            token,
+            ..
+        }) = &self.probe
+        {
+            let delivery = match record.kind {
+                DATA => Some(Incoming::Data(plaintext)),
+                PONG if plaintext == *token => None,
+                _ => return None,
+            };
+            self.probe = None;
+            self.next_ping = now + PERIOD;
+            return delivery;
+        }
         match record.kind {
             DATA => Some(Incoming::Data(plaintext)),
             PING => Some(Incoming::Reply(self.record(PONG, &plaintext))),
@@ -115,16 +163,17 @@ impl Session {
         }
     }
 
-    pub(crate) fn start_ack_probe(&mut self, now: Instant) -> Vec<u8> {
-        self.start_probe(now, true)
-    }
-
-    fn start_probe(&mut self, now: Instant, retire_on_timeout: bool) -> Vec<u8> {
+    fn start_probe(&mut self, now: Instant) -> Vec<u8> {
         let token = random();
+        let round = if self.probe.is_some() {
+            Round::AfterMiss
+        } else {
+            Round::Regular
+        };
         self.probe = Some(Probe {
             token,
             retry_at: Some(now + RETRY),
-            retire_on_timeout,
+            round,
         });
         self.next_ping = now + PERIOD;
         self.record(PING, &token)
@@ -136,8 +185,7 @@ impl Session {
         }
         if now >= self.next_ping {
             // A probe still outstanding at the round boundary means one miss.
-            let missed = self.probe.is_some();
-            return Timer::Send(self.start_probe(now, missed));
+            return Timer::Send(self.start_probe(now));
         }
         if let Some(probe) = &mut self.probe
             && probe.retry_at.is_some_and(|retry| now >= retry)

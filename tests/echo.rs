@@ -6,7 +6,10 @@ async fn echo_on(bind: SocketAddr) -> io::Result<()> {
     let app = *b"com.acme.echo/v1";
     let server_key = Identity::from_seed(&[1; 64]);
     let pin = PublicKey::from_bytes(&server_key.public_key().to_bytes())?;
-    let mut server = Server::bind(bind, server_key, app).await?;
+    let first = Identity::from_seed(&[2; 64]);
+    let second = Identity::from_seed(&[3; 64]);
+    let peers = [first.public_key().clone(), second.public_key().clone()];
+    let mut server = Server::bind(bind, server_key, app, peers).await?;
     let addr = server.local_addr()?;
     let echo = tokio::spawn(async move {
         for _ in 0..6 {
@@ -16,18 +19,15 @@ async fn echo_on(bind: SocketAddr) -> io::Result<()> {
         io::Result::Ok(server)
     });
 
-    let first = Identity::from_seed(&[2; 64]);
-    let second = Identity::from_seed(&[3; 64]);
     let (mut a, mut b) = tokio::try_join!(
         Client::connect(addr, &first, &pin, app),
-        Client::connect(addr, &second, &pin, app)
+        Client::connect_with_data(addr, &second, &pin, app, &[0, 255, 1, 0])
     )?;
     assert_ne!(a.session_id(), b.session_id());
-    for (x, y) in [
-        (vec![], vec![0, 255, 1, 0]),
-        (vec![17; 1174], vec![109; 1174]),
-        (vec![9], vec![]),
-    ] {
+    a.send(&[]).await?;
+    assert_eq!(a.recv().await?, Vec::<u8>::new());
+    assert_eq!(b.recv().await?, [0, 255, 1, 0]);
+    for (x, y) in [(vec![17; 1174], vec![109; 1174]), (vec![9], vec![])] {
         tokio::try_join!(a.send(&x), b.send(&y))?;
         let (ax, by) = tokio::try_join!(a.recv(), b.recv())?;
         assert_eq!((ax, by), (x, y));
