@@ -212,6 +212,31 @@ A round fails if no `PONG` matches the outstanding token and `SID` within 30 sec
 
 ## 11. Design Questions
 
+### Can B limit pending sessions by validator identity?
+
+On flight three, B verifies the source IP and port and allocates a [pending session](#5-connection-state). A reachable sender can claim any validator’s public `Identity_Ref` and exhaust that validator’s quota if B charges it then. Only [flight five](#confirmation) proves possession of `sk_A`.
+
+A global cap bounds total state. A sender with many IPv6 addresses can evade per-address limits. Authenticating A before allocation would let B enforce one admission quota per validator across all endpoints.
+
+### Can A send a full fifth datagram if B defers allocation?
+
+**With static keys only, yes.** A sends `ct_B` and its encrypted reference in `INIT`. B returns `ct_A` and an address-bound cookie sealing the reference and an authentication key derived from both KEM secrets. On flight three, B verifies the returned cookie and A’s MAC before allocating state. After `ACK`, A can send [1,174 application bytes](#7-fire-and-forget-data-transport-and-session-lifecycle) in one datagram. Later compromise of both static private keys exposes recorded traffic.
+
+**With forward secrecy**, we have found no ML-KEM-768 exchange that also meets both requirements with one datagram per flight. The static variant’s `INIT` fills the 1,232-byte budget. Adding A’s ephemeral public key to its 138-byte `AUTH` would require **1,322 bytes**. If B sent an ephemeral key in a compact `ACK`, the fifth datagram would leave only **86 application bytes** after the 1,088-byte KEM ciphertext and 58 bytes of [record overhead](#data).
+
+An [ML-KEM-512](#should-the-ephemeral-key-use-ml-kem-512) ephemeral key would fit. Its [800-byte public key and 768-byte ciphertext](https://www.rfc-editor.org/rfc/rfc9936.html#appendix-B) would bring `AUTH` to 938 bytes and `ACK` to 834 bytes. Forward secrecy would then rely on a Category 1 KEM.
+
+### What would a third round trip buy?
+
+A seven-flight proposal adds a [stateless address check](https://www.rfc-editor.org/rfc/rfc9147.html#section-5.1) before the static-key exchange. B precomputes one independent ML-KEM-768 key pair per [five-second epoch](#2-cryptographic-suite-and-global-state).
+
+1. **Flights 1–2.** A pads `INIT` to cover the reply. B returns its epoch public key and a cookie authenticating the source IP and port, application, target, nonce and epoch public key. B computes one MAC per request.
+2. **Flights 3–4.** A returns the cookie with `ct_B` and its encrypted reference. B checks the cookie before any per-client KEM operation, then sends `ct_A` and the authentication cookie.
+3. **Flights 5–6.** A encapsulates to B’s epoch key and authenticates the ciphertext in its 1,226-byte `AUTH`. B verifies the cookie and client MAC before decapsulation or allocation. Both peers derive traffic keys from the static and ephemeral secrets and the full transcript. B confirms the exchange in `ACK`.
+4. **Flight 7.** A sends a full `DATA` datagram or an idle `PONG`.
+
+This would spare B the [current encapsulation](#challenge) on each spoofed `INIT`. Reachable senders could still trigger KEM work. Sessions in one epoch share B’s ephemeral key, so forward secrecy depends on B erasing that key after the overlap with the next epoch. This proposal has yet to be verified.
+
 ### Should payload encryption be optional?
 
 ADP encrypts application payloads. An authentication-only mode could use a MAC. Any choice signalled in `INIT` would need to remain bound to the authenticated transcript.
